@@ -166,6 +166,18 @@ async def _check_claude_cli(timeout: float = DEFAULT_CHECK_TIMEOUT) -> Check:
         )
 
     version_str = ".".join(str(p) for p in version)
+    if sys.platform == "win32" and claude.lower().endswith((".cmd", ".bat")):
+        # The npm shim is a batch file. CreateProcess runs it through cmd.exe,
+        # which re-parses every argument JARVIS passes (system prompt, MCP
+        # config path, model) with cmd's quoting rules — the class of bug
+        # known as BatBadBut — and killing it kills cmd.exe, not node.
+        return Check(
+            name="claude_cli", status=STATUS_WARN,
+            message=f"claude {version_str} is the npm .cmd shim ({claude}).",
+            remedy=("Install the native Windows build instead so `claude` is an "
+                    ".exe: in PowerShell run `irm https://claude.ai/install.ps1 | iex`, "
+                    "then put it ahead of npm on PATH."),
+        )
     if version < MIN_CLAUDE_VERSION:
         return Check(
             name="claude_cli",
@@ -227,7 +239,17 @@ async def _read_oauth_refresh_expiry(config_dir: Path, timeout: float) -> Option
     be attempted or trusted: not macOS, `security` missing, no matching
     keychain entry, or output that doesn't parse the way expected. Callers
     must not treat None as a clean bill of health.
+
+    Windows (and Linux) have no Keychain: the CLI keeps the same JSON in
+    `<config dir>/.credentials.json`. Only the expiry is read from it.
     """
+    if sys.platform == "win32":
+        try:
+            data = json.loads((config_dir / ".credentials.json").read_text(encoding="utf-8"))
+            expires_at_ms = data["claudeAiOauth"]["refreshTokenExpiresAt"]
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+        return expires_at_ms / 1000.0 if isinstance(expires_at_ms, (int, float)) else None
     if sys.platform != "darwin" or not shutil.which("security"):
         return None
     service = _keychain_service_name(config_dir)
@@ -356,6 +378,12 @@ async def _check_accessibility(timeout: float = DEFAULT_CHECK_TIMEOUT) -> Check:
     macOS version, this comes back as a WARN (unrecognised error) rather
     than mis-reporting OK, so it fails safe.
     """
+    if sys.platform == "win32":
+        return Check(
+            name="accessibility", status=STATUS_OK,
+            message=("Windows needs no Accessibility grant: answer_dialog writes "
+                     "to the session's console directly. (A session running as "
+                     "administrator can only be reached from an elevated JARVIS.)"))
     if sys.platform != "darwin" or not shutil.which("osascript"):
         return Check(
             name="accessibility",
@@ -419,7 +447,8 @@ def _check_screen_recording_sync() -> Check:
 
     if granted is True:
         return Check(name="screen_recording", status=STATUS_OK,
-                     message="JARVIS has Screen Recording access.")
+                     message=("Windows needs no Screen Recording grant." if sys.platform == "win32"
+                              else "JARVIS has Screen Recording access."))
     if granted is None:
         return Check(
             name="screen_recording", status=STATUS_WARN,

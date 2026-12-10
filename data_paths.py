@@ -165,7 +165,12 @@ def _write_atomically(path: Path, text: str) -> bool:
     try:
         fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.name}-")
         try:
-            with os.fdopen(fd, "w") as fh:
+            # newline="" and utf-8 explicitly: the file is compared against a
+            # sha256 of `text.encode("utf-8")`, so the bytes written must be
+            # exactly those. In text mode Windows writes CRLF and the cp1252
+            # codepage, the hash never matches again, and every later startup
+            # mistakes JARVIS's own file for the user's edit.
+            with os.fdopen(fd, "w", encoding="utf-8", newline="") as fh:
                 fh.write(text)
             os.replace(tmp, path)
         except BaseException:
@@ -226,7 +231,7 @@ def _sync_template(template: Path, target: Path, seed: Path,
     key = str(target)
 
     try:
-        shipped = template.read_text()
+        shipped = template.read_text(encoding="utf-8")
     except OSError as e:                                # pragma: no cover
         log.warning(f"data_paths: cannot read the {what} template ({e})")
         return "kept"
@@ -386,14 +391,25 @@ def ensure_tool_token() -> str:
             os.close(fd)
         return token
 
-    fd = os.open(str(path), os.O_RDWR | os.O_NOFOLLOW)
+    # Windows has neither O_NOFOLLOW nor uids. There the symlink refusal is an
+    # lstat before the open, and ownership is left to the profile directory's
+    # ACL (data/ lives under the user's own folder, which other standard
+    # users cannot write to).
+    if not hasattr(os, "O_NOFOLLOW"):
+        if os.path.islink(str(path)):
+            raise OSError(f"{path} is a symlink")
+        flags = os.O_RDWR | getattr(os, "O_BINARY", 0)
+    else:
+        flags = os.O_RDWR | os.O_NOFOLLOW
+    fd = os.open(str(path), flags)
     try:
         info = os.fstat(fd)
         if not _stat.S_ISREG(info.st_mode):
             raise OSError(f"{path} is not a regular file")
-        if info.st_uid != os.getuid():
-            raise OSError(f"{path} is owned by uid {info.st_uid}, not by us")
-        os.fchmod(fd, 0o600)
+        if hasattr(os, "getuid"):
+            if info.st_uid != os.getuid():
+                raise OSError(f"{path} is owned by uid {info.st_uid}, not by us")
+            os.fchmod(fd, 0o600)
         existing = os.read(fd, 4096).decode("utf-8", "ignore").strip()
         if existing:
             return existing

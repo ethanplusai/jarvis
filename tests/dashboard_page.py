@@ -87,7 +87,11 @@ def build_bundle() -> Path:
     """
     target = DIST / "dashboard.html"
     if not target.is_file() or target.stat().st_mtime < _newest_source():
-        subprocess.run(["npm", "run", "build"], cwd=FRONTEND, check=True,
+        # shutil.which: on Windows npm is `npm.cmd`, which CreateProcess will
+        # not find from the bare name "npm".
+        import shutil
+        npm = shutil.which("npm") or "npm"
+        subprocess.run([npm, "run", "build"], cwd=FRONTEND, check=True,
                        capture_output=True, text=True,
                        timeout=BUILD_TIMEOUT_SEC)
     return DIST

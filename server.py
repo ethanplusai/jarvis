@@ -230,7 +230,9 @@ SCAN_CACHE_SECONDS = float(os.getenv("JARVIS_SCAN_CACHE", "300"))
 def _scan_roots() -> list[Path]:
     override = os.getenv("JARVIS_PROJECT_ROOTS", "").strip()
     if override:
-        return [Path(r).expanduser() for r in override.split(":") if r.strip()]
+        # os.pathsep, like PATH: `:` on macOS, `;` on Windows, where a `:`
+        # split cuts `C:\Users\...` into a drive letter and a stray path.
+        return [Path(r.strip()).expanduser() for r in override.split(os.pathsep) if r.strip()]
     return [DESKTOP_PATH, project_maker.projects_root()]
 
 
@@ -631,7 +633,11 @@ def _fmt_reset(ts) -> str:
         when = datetime.fromtimestamp(float(ts))
     except (TypeError, ValueError, OSError, OverflowError):
         return "later"
-    clock = when.strftime("%-I:%M %p").replace(":00 ", " ")   # "10:00 AM" -> "10 AM"
+    # No `%-I` / `%-d`: those are glibc/BSD extensions and Windows' strftime
+    # raises "Invalid format string" on them. The leading zero is dropped by
+    # hand instead, which is the same on every platform.
+    hour = when.hour % 12 or 12
+    clock = f"{hour}:{when:%M} {when:%p}".replace(":00 ", " ")   # "10:00 AM" -> "10 AM"
     days = (when.date() - datetime.now().date()).days
     if days <= 0:
         return clock
@@ -639,7 +645,7 @@ def _fmt_reset(ts) -> str:
         return f"tomorrow at {clock}"
     if days < 7:
         return f"{when.strftime('%A')} at {clock}"
-    return f"{when.strftime('%A %-d %B')} at {clock}"
+    return f"{when.strftime('%A')} {when.day} {when.strftime('%B')} at {clock}"
 
 
 # True but useless: "down" names neither cause nor remedy. When the brain's
@@ -3532,8 +3538,7 @@ async def _perform_command(item: _StagedCommand) -> None:
         # wrong directory, and the path is quoted while the command itself has
         # already been through `builds.command_problem`, which permits no
         # shell metacharacter at all.
-        result = await actions.open_terminal(
-            f"cd {shlex.quote(item.path)} && {item.command}")
+        result = await actions.open_terminal(item.command, cwd=item.path)
         if result.get("success"):
             record("ran")
             await speech.say(
@@ -3618,9 +3623,12 @@ async def _perform_dialog(item: _StagedDialog) -> None:
             return
         # The read-back names the key AND warns about the focus theft, because
         # the window coming forward is the part that interrupts the user.
+        # On Windows the key goes into that session's console directly and
+        # nothing comes forward, so the warning would be false there.
+        forward = "" if sys.platform == "win32" else \
+            " — this will bring that window forward"
         utt = await speech.say(
-            f"Pressing {said} on {_said_name(item)} — this will bring that "
-            f"window forward.", Priority.NORMAL)
+            f"Pressing {said} on {_said_name(item)}{forward}.", Priority.NORMAL)
         heard = await speech.wait_for(utt, timeout=READBACK_TIMEOUT)
         if utt.was_cancelled:
             if getattr(utt, "was_abandoned", False):
@@ -3649,6 +3657,8 @@ async def _perform_dialog(item: _StagedDialog) -> None:
                 f"your own hand.", Priority.NORMAL)
         elif outcome == dialog.NOT_PERMITTED:
             await speech.say(
+                ("Windows won't let me reach that console, sir — it's running as "
+                 "administrator, and I'm not.") if sys.platform == "win32" else
                 "macOS won't let me send keystrokes, sir — I'd need accessibility "
                 "permission in System Settings.", Priority.NORMAL)
         elif outcome == dialog.NO_TTY:
@@ -3862,7 +3872,9 @@ async def tool_steer_session(args: dict) -> str:
 # place" speaks it and a path legitimately holds almost any punctuation. The
 # residual is prose in a header line, for the price of two same-named
 # directories; it is accepted, and it is not parity with the name wall.
-_PLAIN_PATH_RE = _action_re.compile(r"/[^\x00-\x1f\x7f-\x9f<>\"=\u2028\u2029]{0,299}")
+# An absolute path: POSIX `/...`, or on Windows a drive `C:\...` / `C:/...`.
+_PLAIN_PATH_RE = _action_re.compile(
+    r"(?:/|[A-Za-z]:[\\/])[^\x00-\x1f\x7f-\x9f<>\"=\u2028\u2029]{0,299}")
 
 
 def _project_name_speakable(name) -> bool:
@@ -4861,7 +4873,7 @@ async def tool_open_in_terminal(args: dict) -> str:
     name, path, problem = _resolve_project_or_explain(reference)
     if problem:
         return problem
-    result = await actions.open_terminal(f"cd {shlex.quote(path)}")
+    result = await actions.open_terminal(cwd=path)
     if not result.get("success"):
         return result.get("confirmation") or "Terminal wouldn't open, sir."
     return f"Terminal's open in {name}, sir."
@@ -5411,7 +5423,10 @@ def _repo_relative(root: Path, resolved: Path) -> str:
     A filename on APFS may hold anything but `/` and NUL, so this value is
     never put in a header line; `_said_path` is for that."""
     try:
-        return str(resolved.relative_to(Path(os.path.realpath(str(root)))))
+        # as_posix: the user hears and reads `src/auth.ts` on every platform.
+        # Windows' `src\auth.ts` is also refused by the identifier wall
+        # `_said_path` applies, which turned every path into "that file".
+        return resolved.relative_to(Path(os.path.realpath(str(root)))).as_posix()
     except ValueError:                       # cannot happen after containment
         return resolved.name
 
@@ -6542,7 +6557,7 @@ async def api_project_open(body: ProjectOpenRequest):
     if body.target == "editor":
         result = await actions.open_in_editor(body.path)
     elif body.target == "terminal":
-        result = await actions.open_terminal(f"cd {shlex.quote(body.path)}")
+        result = await actions.open_terminal(cwd=body.path)
     elif body.target == "browser":
         result = await actions.open_browser(Path(body.path).as_uri())
     else:

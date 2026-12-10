@@ -1,0 +1,8 @@
+# Check text out with LF on every platform.
+#
+# Git for Windows defaults to core.autocrlf=true, which rewrites text files
+# to CRLF on checkout. The persona and connections templates are identified
+# by the sha256 of their bytes (data_paths.KNOWN_TEMPLATE_HASHES /
+# KNOWN_CONNECTIONS_HASHES), so a CRLF working tree is a different file to
+# that check. LF everywhere keeps one set of bytes per release.
+* text=auto eol=lf

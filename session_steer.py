@@ -14,6 +14,8 @@ import os
 import socket
 from pathlib import Path
 
+import winplat
+
 SENT = "sent"          # the bytes left over the socket — NOT that the target
                         # session accepted or even received them; no reply is
                         # ever read back to confirm that
@@ -31,7 +33,9 @@ def post_to_session(socket_path: str | None, prompt: str,
     """
     if not prompt or not prompt.strip():
         return REFUSED
-    if not socket_path or not Path(socket_path).exists():
+    if not socket_path:
+        return NOT_LIVE
+    if not winplat.is_named_pipe_path(socket_path) and not Path(socket_path).exists():
         return NOT_LIVE
 
     lines = []
@@ -53,6 +57,9 @@ def post_to_session(socket_path: str | None, prompt: str,
                              "message": {"role": "user", "content": prompt.strip()}}))
     payload = ("\n".join(lines) + "\n").encode()
 
+    if winplat.is_named_pipe_path(socket_path):
+        return _post_to_pipe(socket_path, payload, timeout)
+
     sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     sock.settimeout(timeout)
     try:
@@ -70,4 +77,33 @@ def post_to_session(socket_path: str | None, prompt: str,
             sock.close()
         except OSError:
             pass
+    return SENT
+
+
+def _post_to_pipe(pipe_path: str, payload: bytes, timeout: float) -> str:
+    """The Windows transport: same JSON lines, written to the session's pipe.
+
+    Claude Code on Windows publishes `messagingSocketPath` as a named pipe
+    (`\\\\.\\pipe\\LOCAL\\cc-msg-...`) rather than a Unix socket. WaitNamedPipe
+    first, bounded by `timeout`, so a busy listener is waited for rather than
+    failing with PIPE_BUSY, and a vanished one is `not_live` without blocking.
+    """
+    import winplat as _w
+    if not _w.IS_WINDOWS:
+        return FAILED
+    import ctypes
+    from ctypes import wintypes
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.WaitNamedPipeW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD]
+    k32.WaitNamedPipeW.restype = wintypes.BOOL
+    if not k32.WaitNamedPipeW(pipe_path, max(1, int(timeout * 1000))):
+        err = ctypes.get_last_error()
+        return NOT_LIVE if err == _w.ERROR_FILE_NOT_FOUND else FAILED
+    try:
+        with open(pipe_path, "wb", buffering=0) as pipe:
+            pipe.write(payload)
+    except FileNotFoundError:
+        return NOT_LIVE
+    except OSError:
+        return FAILED
     return SENT

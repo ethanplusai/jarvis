@@ -9,9 +9,122 @@ import asyncio
 import logging
 import os
 import re
+import shlex
 import shutil
+import subprocess
+import sys
 
 log = logging.getLogger("jarvis.actions")
+
+IS_WINDOWS = sys.platform == "win32"
+
+
+# --- Windows ---------------------------------------------------------------
+#
+# No AppleScript on Windows, and no shell strings either: every launch below
+# is an argv list handed to CreateProcess. The one place a command string is
+# interpreted is the `command` given to open_terminal, which is the point of
+# it (it is a command to run) and which server.py has already restricted to
+# `builds.command_problem`'s metacharacter-free allowlist.
+
+_JARVIS_TAB_COLOR = "#1E6FD9"
+
+
+async def _spawn_detached(argv: list[str], cwd: str | None = None,
+                          new_console: bool = False) -> tuple[bool, str]:
+    """Start a GUI/console program and do not wait for it to exit."""
+    flags = subprocess.CREATE_NEW_CONSOLE if new_console else 0
+    try:
+        await asyncio.to_thread(
+            subprocess.Popen, argv, cwd=cwd or None, creationflags=flags,
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL, close_fds=True)
+        return True, ""
+    except OSError as e:
+        return False, str(e)
+
+
+async def _open_terminal_windows(command: str, cwd: str | None) -> dict:
+    if cwd and not os.path.isdir(cwd):
+        return {"success": False,
+                "confirmation": "That folder isn't there any more, sir."}
+    shell = ["powershell.exe", "-NoLogo", "-NoExit"]
+    if command:
+        shell += ["-Command", command]
+    wt = shutil.which("wt")
+    if wt:
+        argv = [wt, "-w", "new", "new-tab", "--tabColor", _JARVIS_TAB_COLOR,
+                "--title", "JARVIS"]
+        if cwd:
+            argv += ["-d", cwd]
+        # `;` separates wt subcommands; escape any so it reaches PowerShell.
+        argv += [a.replace(";", "\\;") for a in shell]
+        ok, err = await _spawn_detached(argv)
+    else:
+        ok, err = await _spawn_detached(shell, cwd=cwd, new_console=True)
+    if not ok:
+        log.error(f"open_terminal failed: {err}")
+    return {
+        "success": ok,
+        "confirmation": "Terminal is open, sir." if ok else "I had trouble opening a terminal, sir.",
+    }
+
+
+_BROWSER_PATHS = {
+    "chrome": [r"%ProgramFiles%\Google\Chrome\Application\chrome.exe",
+               r"%ProgramFiles(x86)%\Google\Chrome\Application\chrome.exe",
+               r"%LocalAppData%\Google\Chrome\Application\chrome.exe"],
+    "edge": [r"%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe",
+             r"%ProgramFiles%\Microsoft\Edge\Application\msedge.exe"],
+    "firefox": [r"%ProgramFiles%\Mozilla Firefox\firefox.exe",
+                r"%ProgramFiles(x86)%\Mozilla Firefox\firefox.exe"],
+}
+_BROWSER_NAMES = {"chrome": "Chrome", "edge": "Edge", "firefox": "Firefox"}
+
+
+def _find_browser(which: str) -> str | None:
+    for raw in _BROWSER_PATHS.get(which, []):
+        path = os.path.expandvars(raw)
+        if os.path.isfile(path):
+            return path
+    return shutil.which({"chrome": "chrome", "edge": "msedge",
+                         "firefox": "firefox"}.get(which, which))
+
+
+def _safe_url(url: str) -> bool:
+    """Only web addresses and file URIs reach a browser's command line.
+
+    A URL is its own argv entry, so it cannot break out into a shell, but a
+    browser treats an argument starting with `-` as a switch — and
+    `os.startfile` would hand any other scheme to whatever protocol handler
+    is registered for it. So: an allowlisted scheme, nothing else.
+    """
+    low = url.strip().lower()
+    return low.startswith(("http://", "https://", "file:///"))
+
+
+async def _open_browser_windows(url: str, browser: str) -> dict:
+    which = browser.lower()
+    if which not in _BROWSER_PATHS:
+        which = "chrome"
+    if not _safe_url(url):
+        return {"success": False,
+                "confirmation": "I only open web addresses and local files, sir."}
+    # Chrome first as asked; Edge is the Chromium browser every Windows has,
+    # and it also runs the Web Speech API the voice UI needs.
+    order = [which] + (["edge"] if which == "chrome" else [])
+    for candidate in order:
+        exe = _find_browser(candidate)
+        if exe:
+            ok, err = await _spawn_detached([exe, url])
+            name = _BROWSER_NAMES[candidate]
+            if not ok:
+                log.error(f"open_browser ({name}) failed: {err}")
+            return {"success": ok,
+                    "confirmation": f"Pulled that up in {name}, sir." if ok
+                    else f"{name} ran into a problem, sir."}
+    name = _BROWSER_NAMES[which]
+    return {"success": False, "confirmation": f"{name} isn't installed, sir."}
 
 async def _mark_terminal_as_jarvis(revert_after: float = 5.0):
     """Temporarily set the front Terminal window to Ocean theme, then revert.
@@ -80,8 +193,19 @@ def applescript_escape(s: str) -> str:
     return s.replace("\\", "\\\\").replace('"', '\\"').replace("\r", "").replace("\n", " ")
 
 
-async def open_terminal(command: str = "") -> dict:
-    """Open Terminal.app and optionally run a command. Marks it blue for JARVIS."""
+async def open_terminal(command: str = "", cwd: str | None = None) -> dict:
+    """Open a terminal, optionally in `cwd`, optionally running `command`.
+
+    macOS: Terminal.app, marked blue for JARVIS. Windows: Windows Terminal
+    (a new window with a blue tab), else a plain PowerShell console.
+
+    `cwd` is passed separately rather than spliced in as `cd <path> &&`, so a
+    directory name is never parsed by any shell on either platform.
+    """
+    if IS_WINDOWS:
+        return await _open_terminal_windows(command, cwd)
+    if cwd:
+        command = f"cd {shlex.quote(cwd)}" + (f" && {command}" if command else "")
     if command:
         escaped = applescript_escape(command)
         script = (
@@ -125,6 +249,8 @@ async def open_browser(url: str, browser: str = "chrome") -> dict:
     README, so this is a straight line from attacker text to a shell.
     `tests/test_applescript_url_injection.py` runs the payload.
     """
+    if IS_WINDOWS:
+        return await _open_browser_windows(url, browser)
     escaped_url = applescript_escape(url)
 
     if browser.lower() == "firefox":
@@ -165,7 +291,13 @@ async def open_chrome(url: str) -> dict:
 
 
 async def get_chrome_tab_info() -> dict:
-    """Read the current Chrome tab's title and URL via AppleScript."""
+    """Read the current Chrome tab's title and URL via AppleScript.
+
+    macOS only, and called by nothing. Windows has no scripting bridge into
+    Chrome, so there it is simply empty.
+    """
+    if IS_WINDOWS:
+        return {}
     script = (
         'tell application "Google Chrome"\n'
         "    set tabTitle to title of active tab of front window\n"
@@ -208,6 +340,15 @@ VSCODE_APP = "/Applications/Visual Studio Code.app"
 
 def _vscode_command(path: str) -> list[str] | None:
     """The argv that opens `path` in VS Code, or None if it is not installed."""
+    if IS_WINDOWS:
+        for raw in (r"%LocalAppData%\Programs\Microsoft VS Code\Code.exe",
+                    r"%ProgramFiles%\Microsoft VS Code\Code.exe"):
+            exe = os.path.expandvars(raw)
+            if os.path.isfile(exe):
+                return [exe, str(path)]
+        # `code` on Windows is code.cmd, a batch file: argv through cmd.exe
+        # is re-parsed, so the .cmd shim is deliberately not used.
+        return None
     binary = shutil.which("code")
     if binary:
         return [binary, str(path)]
@@ -220,6 +361,21 @@ async def open_in_editor(path: str) -> dict:
     """Open a file or directory in VS Code, else in the system default."""
     argv = _vscode_command(path)
     editor = "VS Code"
+    if IS_WINDOWS:
+        if argv is None:
+            # NOT os.startfile: on Windows "the default handler" for a .exe,
+            # .bat or .ps1 is to RUN it. Explorer for a folder, Notepad for a
+            # file — both only ever display.
+            if os.path.isdir(path):
+                argv, editor = ["explorer.exe", str(path)], "Explorer"
+            else:
+                argv, editor = ["notepad.exe", str(path)], "Notepad"
+        ok, err = await _spawn_detached(argv)
+        if not ok:
+            log.error(f"open_in_editor could not launch: {err}")
+        return {"success": ok, "editor": editor,
+                "confirmation": f"Opened that in {editor}, sir." if ok
+                else "I couldn't open an editor, sir."}
     if argv is None:
         argv = ["open", str(path)]
         editor = "your editor"

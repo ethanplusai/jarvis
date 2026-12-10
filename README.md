@@ -138,8 +138,10 @@ stuck is the CLI's own words, not a guess. Fictional sample data.*
 
 ## Requirements
 
-- **macOS.** Terminal control, window listing, screenshots and notifications
-  all go through AppleScript. There is no Linux or Windows path today.
+- **macOS or Windows 10/11.** On macOS, terminal control, window listing,
+  screenshots and notifications go through AppleScript. On Windows they go
+  through Windows Terminal, the Win32 API and toast notifications instead —
+  see [WINDOWS.md](WINDOWS.md) for setup and what differs. No Linux path yet.
 - **Google Chrome.** Not a preference — a constraint. The microphone uses the
   Web Speech API (`SpeechRecognition` / `webkitSpeechRecognition`, see
   `frontend/src/voice.ts`), which Firefox has never implemented. There is no
