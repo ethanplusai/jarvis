@@ -15,6 +15,7 @@ at the module boundary, and the recorder asserts what it was handed.
 """
 
 import importlib
+import shlex
 
 import pytest
 
@@ -38,8 +39,11 @@ class _Actions:
                 "confirmation": f"Pulled that up in {app}, sir."
                 if self.success else f"{app} ran into a problem, sir."}
 
-    async def open_terminal(self, command=""):
-        self.terminal.append(command)
+    async def open_terminal(self, command="", cwd=None):
+        # Recorded in the shape actions.open_terminal composes on macOS, so
+        # an assertion can say "in this directory" in one string.
+        self.terminal.append(" && ".join(
+            p for p in (f"cd {shlex.quote(cwd)}" if cwd else "", command) if p))
         return {"success": self.success,
                 "confirmation": "Terminal is open, sir."
                 if self.success else "I had trouble opening Terminal, sir."}

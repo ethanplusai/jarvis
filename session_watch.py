@@ -19,6 +19,8 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import winplat
+
 # Both roots must be read: the CLI's default and the one Orcha sets via
 # CLAUDE_CONFIG_DIR. On the dev machine `~/.claude/sessions` was empty and
 # every session lived under `~/.claude-orcha` — a plain-Terminal user is the
@@ -45,7 +47,13 @@ def pid_alive(pid) -> bool:
     `pid` must be a positive integer: 0 means "this process's group" and a
     negative pid means "that group" to `os.kill`, neither of which is a real
     process, so both are rejected before the syscall.
+
+    On Windows `os.kill(pid, 0)` sends Ctrl+C to every process on JARVIS's
+    own console (signal 0 is CTRL_C_EVENT there — see winplat.py), so it is
+    never called; `winplat.pid_alive` asks without touching anything.
     """
+    if winplat.IS_WINDOWS:
+        return winplat.pid_alive(pid)
     try:
         pid = int(pid)
         if pid <= 0:
@@ -97,7 +105,13 @@ class RosterEntry:
         Measured: 4 of 17 live entries had none. `ListAgents` cannot see those
         at all, which is why this watcher exists.
         """
-        return bool(self.socket_path) and Path(self.socket_path).exists()
+        if not self.socket_path:
+            return False
+        # Windows sessions publish a named pipe (\\.\pipe\LOCAL\cc-msg-...),
+        # and stat-ing a pipe path opens it, consuming a listener instance.
+        if winplat.is_named_pipe_path(self.socket_path):
+            return winplat.named_pipe_exists(self.socket_path)
+        return Path(self.socket_path).exists()
 
 
 def _parse_entry(path: Path, root: Path) -> RosterEntry | None:

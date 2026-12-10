@@ -19,6 +19,8 @@ data/*.jsonl
 data/active_session.json
 data/.jarvis_output.txt
 
+logs/
+
 # Certificates
 *.pem
 

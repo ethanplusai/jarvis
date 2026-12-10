@@ -242,7 +242,8 @@ def detect_bind(argv: Sequence[str] | None = None,
     argv = list(sys.argv if argv is None else argv)
     environ = os.environ if environ is None else environ
 
-    launcher = (argv[0] if argv else "").rsplit("/", 1)[-1].lower()
+    # Either separator: on Windows argv[0] is `...\Scripts\uvicorn.exe`.
+    launcher = (argv[0] if argv else "").replace("\\", "/").rsplit("/", 1)[-1].lower()
     uvicorn_cli = launcher.startswith("uvicorn")
     default_host = UVICORN_DEFAULT_HOST if uvicorn_cli else JARVIS_DEFAULT_HOST
     default_port = UVICORN_DEFAULT_PORT if uvicorn_cli else JARVIS_DEFAULT_PORT

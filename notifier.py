@@ -54,6 +54,63 @@ end run
 """
 
 
+# Windows: a toast through the WinRT API, from Windows PowerShell 5.1 (which
+# ships with every Windows 10/11). Same principle as the AppleScript above:
+# the script is a FIXED string and the untrusted text never enters it. Title,
+# subtitle and message arrive as environment variables and are assigned with
+# `.InnerText`, which XML-escapes them — they are data, never markup or code.
+# The AppUserModelID is PowerShell's own, which Windows already knows, so no
+# shortcut or registration is needed for the toast to show.
+_PS_APP_ID = r"{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe"
+_TOAST_SCRIPT = r"""
+$ErrorActionPreference = 'Stop'
+[void][Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]
+[void][Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime]
+$xml = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText04)
+$texts = $xml.GetElementsByTagName('text')
+[void]$texts.Item(0).AppendChild($xml.CreateTextNode($env:JARVIS_TOAST_TITLE))
+[void]$texts.Item(1).AppendChild($xml.CreateTextNode($env:JARVIS_TOAST_SUBTITLE))
+[void]$texts.Item(2).AppendChild($xml.CreateTextNode($env:JARVIS_TOAST_MESSAGE))
+$toast = [Windows.UI.Notifications.ToastNotification]::new($xml)
+[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($env:JARVIS_TOAST_APPID).Show($toast)
+"""
+
+
+async def _notify_windows(title: str, message: str, subtitle: str) -> bool:
+    import os
+    import subprocess
+    env = dict(os.environ)
+    env.update(JARVIS_TOAST_TITLE=title, JARVIS_TOAST_SUBTITLE=subtitle,
+               JARVIS_TOAST_MESSAGE=message, JARVIS_TOAST_APPID=_PS_APP_ID)
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            "powershell.exe", "-NoProfile", "-NonInteractive",
+            "-ExecutionPolicy", "Bypass", "-Command", "-",
+            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE, env=env,
+            creationflags=subprocess.CREATE_NO_WINDOW)
+    except OSError as e:
+        log.warning(f"notifier: failed to spawn powershell: {e}")
+        return False
+    try:
+        _, stderr = await asyncio.wait_for(
+            proc.communicate(_TOAST_SCRIPT.encode("utf-8")),
+            timeout=_TIMEOUT_SECONDS * 3)   # PowerShell starts slower than osascript
+    except asyncio.TimeoutError:
+        log.warning("notifier: powershell timed out, killing it")
+        try:
+            proc.kill()
+            await proc.communicate()
+        except Exception:
+            pass
+        return False
+    if proc.returncode != 0:
+        log.warning(f"notifier: powershell exited {proc.returncode}: "
+                    f"{stderr.decode(errors='replace').strip()[:300]}")
+        return False
+    return True
+
+
 def _truncate(text: str, limit: int) -> str:
     """Bound text length for a glanceable notification, marking any cut."""
     if len(text) <= limit:
@@ -69,6 +126,8 @@ def available() -> bool:
     Center settings, Focus/Do Not Disturb, or per-app permissions can still
     silently drop the notification even when this returns True.
     """
+    if sys.platform == "win32":
+        return shutil.which("powershell.exe") is not None
     return sys.platform == "darwin" and shutil.which("osascript") is not None
 
 
@@ -90,6 +149,12 @@ async def notify(title: str, message: str, *, subtitle: str = "") -> bool:
         safe_title = _truncate(str(title or ""), _TITLE_MAX)
         safe_message = _truncate(str(message or ""), _MESSAGE_MAX)
         safe_subtitle = _truncate(str(subtitle or ""), _SUBTITLE_MAX)
+
+        if sys.platform == "win32":
+            # Environment strings cannot carry NUL; nothing else needs care.
+            return await _notify_windows(safe_title.replace("\0", ""),
+                                         safe_message.replace("\0", ""),
+                                         safe_subtitle.replace("\0", ""))
 
         try:
             proc = await asyncio.create_subprocess_exec(

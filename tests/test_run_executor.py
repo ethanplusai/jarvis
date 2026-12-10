@@ -13,6 +13,13 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 FIXTURE = Path(__file__).parent / "fixtures" / "stream_success.jsonl"
 
+# The interpreter the fake `claude`s run under. On Windows a venv's python.exe
+# is a launcher that starts the real interpreter as a CHILD and keeps its own
+# copy of the std handles — so a fake that closes stdout never produces EOF,
+# and every "child closed its pipe" test measures the launcher instead. The
+# fakes only use the standard library, so the base interpreter runs them.
+_PY = getattr(sys, "_base_executable", None) or sys.executable
+
 
 def _fake_claude(tmp_path: Path, fixture: Path, exit_code: int = 0,
                  sleep_sec: float = 0.0) -> str:
@@ -27,7 +34,7 @@ def _fake_claude(tmp_path: Path, fixture: Path, exit_code: int = 0,
         f"sys.exit({exit_code})\n"
     )
     script.chmod(script.stat().st_mode | stat.S_IEXEC)
-    return f"{sys.executable} {script}"
+    return f"{_PY} {script}"
 
 
 def _fake_claude_lines(tmp_path: Path, lines: list[str], exit_code: int = 0) -> str:
@@ -45,7 +52,7 @@ def _fake_claude_lines(tmp_path: Path, lines: list[str], exit_code: int = 0) -> 
         f"sys.exit({exit_code})\n"
     )
     script.chmod(script.stat().st_mode | stat.S_IEXEC)
-    return f"{sys.executable} {script}"
+    return f"{_PY} {script}"
 
 
 @pytest.fixture
@@ -238,7 +245,7 @@ def _script(tmp_path: Path, name: str, body: str) -> str:
     script = tmp_path / name
     script.write_text("#!/usr/bin/env python3\nimport sys, time\n" + body)
     script.chmod(script.stat().st_mode | stat.S_IEXEC)
-    return f"{sys.executable} {script}"
+    return f"{_PY} {script}"
 
 
 def _slow_claude(tmp_path: Path, name: str = "slow_claude.py",
@@ -355,8 +362,7 @@ async def test_store_failure_still_reaches_terminal_state(env):
 
     # ...and no child left behind.
     assert ex._procs == {}
-    with pytest.raises(ProcessLookupError):
-        os.kill(pid, 0)
+    assert not _alive(pid)
 
 
 # -- IMPORTANT 4: stderr must be drained concurrently ----------------------
@@ -490,7 +496,7 @@ async def test_timeout_keeps_the_collected_stderr(env, tmp_path):
         "sys.stderr.flush()\n"
         "time.sleep(30)\n"
     )
-    ex = mod.RunExecutor(store, claude_path=f"{sys.executable} {script}",
+    ex = mod.RunExecutor(store, claude_path=f"{_PY} {script}",
                          grace_sec=1.0)
     run_id = await ex.spawn("hang", "proj", str(tmp), "api", timeout_sec=1)
     run = await ex.wait_for(run_id, timeout=20)
@@ -814,7 +820,8 @@ async def test_a_run_still_gets_the_ordinary_environment(env, monkeypatch):
 
     child = json.loads(marker.read_text())
     assert child.get("PATH") == os.environ["PATH"]
-    assert child.get("HOME") == os.environ["HOME"]
+    home = "USERPROFILE" if sys.platform == "win32" else "HOME"
+    assert child.get(home) == os.environ[home]
     assert child.get("CLAUDE_CONFIG_DIR") == "/keep/me"
     assert child.get("JARVIS_MARKER") == "kept"
 
@@ -960,11 +967,9 @@ async def _await_pid(store, run_id: str, timeout: float = 10.0) -> int:
 
 
 def _alive(pid: int) -> bool:
-    try:
-        os.kill(pid, 0)
-    except (ProcessLookupError, PermissionError):
-        return False
-    return True
+    # Never os.kill(pid, 0) on Windows: that is Ctrl+C to the whole console.
+    import session_watch
+    return session_watch.pid_alive(pid)
 
 
 @pytest.mark.asyncio

@@ -107,6 +107,10 @@ SENSITIVE_DIRS = frozenset({
     ".config", ".password-store", ".netrc", ".npm", ".yarn", ".cargo",
     ".local", ".mozilla", ".keychain", ".keys", "secrets", ".secrets",
     "library", ".authinfo", ".subversion", ".gem", ".m2",
+    # Windows' `Library`: browser profiles, credential stores, the Claude
+    # desktop app's data, every app's settings. With home as a project this
+    # is the directory that must never be walked or read.
+    "appdata",
 })
 
 # A filename containing any of these is refused. Deliberately narrow strings
@@ -133,6 +137,8 @@ SENSITIVE_EXACT = frozenset({
     # exact name, not a "token" fragment in SENSITIVE_NAME_PARTS, because
     # `tokenizer.py` is ordinary code and must stay readable.
     "tool-token",
+    # Windows: the user's registry hive and PowerShell's command history.
+    "ntuser.dat", "consolehost_history.txt",
 })
 
 # A `.env` is a secret; a `.env.example` is documentation, and is often the

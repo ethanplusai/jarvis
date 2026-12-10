@@ -1,7 +1,108 @@
 import asyncio
+import os
+import sys
+from pathlib import Path
 
 import pytest
 import pytest_asyncio
+
+IS_WINDOWS = sys.platform == "win32"
+
+# Tests that exercise the macOS IMPLEMENTATION itself — the AppleScript text,
+# `screencapture`/`sips` argv, `ps`/`pgrep`, a Unix-socket transport. On
+# Windows that code is not reached at all: each module takes its Windows
+# branch, which tests/test_windows_port.py holds to the same rules. Listed by
+# file (whole file) or `file::test` (one test); anything platform-neutral in
+# these files still runs.
+MACOS_IMPLEMENTATION_TESTS = (
+    "test_screen_sight.py",            # screencapture / sips / osascript argv
+    "test_applescript_escape.py",
+    "test_applescript_url_injection.py",
+    "test_notifier.py",                # osascript argv and script text
+    "test_session_steer.py",           # a fake session on an AF_UNIX socket
+    # The AppleScript tab lookup, `ps`/`pgrep`, and the focus-theft warning.
+    "test_answer_dialog.py::test_sent",
+    "test_answer_dialog.py::test_not_found_when_no_terminal_tab_owns_that_tty",
+    "test_answer_dialog.py::test_not_permitted",
+    "test_answer_dialog.py::test_failed_when_the_script_errors_for_another_reason",
+    "test_answer_dialog.py::test_failed_when_osascript_hangs_and_is_killed",
+    "test_answer_dialog.py::test_the_frontmost_app_is_captured_first_and_restored_after",
+    "test_answer_dialog.py::test_the_send_script_re_checks_the_tty_before_pressing",
+    "test_answer_dialog.py::test_a_digit_is_sent_as_that_one_character_and_nothing_else",
+    "test_answer_dialog.py::test_the_readback_names_the_key_and_warns_about_the_focus",
+    "test_answer_dialog.py::test_a_slow_ps_does_not_freeze_the_loop",
+    "test_answer_dialog.py::test_a_slow_pgrep_does_not_freeze_the_loop",
+    "test_repo_tools.py::test_vs_code_is_preferred_but_not_required",
+)
+
+# Tests whose FIXTURES are POSIX-shaped rather than whose subject is: a
+# shebang script standing in for `gh`, a `sleep` grandchild, a POSIX file
+# mode, a filename NTFS cannot hold. The code under test is the same on
+# Windows; the fixture cannot be built there.
+POSIX_FIXTURE_TESTS = (
+    "test_github_lookup.py",           # fakes `gh` as an executable script
+    "test_run_executor.py::test_a_child_that_exited_is_reaped_even_though_the_pipe_is_held",
+    "test_run_executor.py::test_a_grandchild_holding_stderr_too_is_still_bounded",
+    "test_run_executor.py::test_every_way_of_going_quiet_still_reaches_a_terminal_state[sigstop]",
+    "test_run_executor.py::test_no_way_of_going_quiet_leaks_the_concurrency_permit[sigstop]",
+    "test_run_executor.py::test_terminate_still_reaps_a_child_that_ignores_sigterm",
+    # chmod 0o600: Windows has no POSIX modes; the profile ACL protects these.
+    "test_internal_tool.py::test_the_token_file_is_not_world_readable",
+    "test_internal_tool.py::test_ensure_tool_token_fixes_permissions_of_a_pre_existing_file",
+    "test_private_data.py::test_the_generated_mcp_config_is_not_world_readable",
+    "test_private_data.py::test_a_pre_existing_mcp_config_has_its_mode_forced_back",
+    # Filenames with < > " | or a newline: NTFS refuses them, so the attack
+    # these tests rehearse cannot be staged on Windows at all.
+    "test_untrusted_wrapper.py::test_a_hostile_filename_cannot_escape_read_files_block",
+    "test_untrusted_wrapper.py::test_a_hostile_filename_cannot_stand_outside_the_block_either",
+    "test_untrusted_wrapper.py::test_a_hostile_project_name_cannot_write_a_tag",
+    "test_tool_argument_echo.py::test_a_file_the_repository_named_is_not_spoken_raw",
+    # Byte offsets of a fixture written with write_text (CRLF on Windows).
+    "test_usage_scan.py::test_a_replaced_file_at_the_same_path_and_size_is_read_from_the_start",
+    # "/p/chitauri" is not an absolute path on Windows, so it has no file URI.
+    "test_projects_api.py::test_open_in_browser_calls_actions_with_a_file_uri",
+)
+
+
+def pytest_collection_modifyitems(config, items):
+    if not IS_WINDOWS:
+        return
+    def _listed(nodeid: str, patterns) -> bool:
+        return any(nodeid == p or nodeid.startswith(p + "::") or nodeid.startswith(p + "[")
+                   for p in patterns)
+
+    mac = pytest.mark.skip(reason="tests the macOS implementation; Windows is "
+                                  "covered by test_windows_port.py")
+    posix = pytest.mark.skip(reason="POSIX-only fixture; the code under test "
+                                    "is the same on Windows")
+    for item in items:
+        nodeid = item.nodeid.replace("\\", "/").split("tests/", 1)[-1]
+        if _listed(nodeid, MACOS_IMPLEMENTATION_TESTS):
+            item.add_marker(mac)
+        elif _listed(nodeid, POSIX_FIXTURE_TESTS):
+            item.add_marker(posix)
+
+
+@pytest.fixture(autouse=True)
+def _symlinks_need_developer_mode_on_windows(monkeypatch):
+    """Creating a symlink on Windows needs Developer Mode or admin
+    (WinError 1314). A test that needs one is skipped, not failed, there —
+    the containment code it checks is the same `realpath` either way."""
+    if not IS_WINDOWS:
+        return
+    real_os, real_path = os.symlink, Path.symlink_to
+
+    def _guard(fn):
+        def wrapped(*a, **k):
+            try:
+                return fn(*a, **k)
+            except OSError as e:
+                if getattr(e, "winerror", None) == 1314:
+                    pytest.skip("symlinks need Developer Mode on Windows")
+                raise
+        return wrapped
+    monkeypatch.setattr(os, "symlink", _guard(real_os))
+    monkeypatch.setattr(Path, "symlink_to", _guard(real_path))
 
 
 @pytest.fixture(autouse=True)

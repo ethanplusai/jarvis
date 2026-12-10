@@ -165,6 +165,11 @@ def screen_recording_granted() -> bool | None:
     altogether, this is None and the caller carries on to the blank-frame
     check rather than refusing a capture that would have worked.
     """
+    if sys.platform == "win32":
+        # Windows has no Screen Recording permission: any desktop process
+        # may read the screen. (A locked or secure desktop reads back black,
+        # which the blank-frame check catches.)
+        return True
     if sys.platform != "darwin":
         return None
     try:
@@ -286,6 +291,10 @@ async def capture_screen(display: int | None = None) -> Shot:
 
     Call this ONLY on a turn the user drove. See the module docstring.
     """
+    if sys.platform == "win32":
+        return await asyncio.wait_for(
+            asyncio.to_thread(_capture_windows, display),
+            timeout=CAPTURE_TIMEOUT_SEC)
     if screen_recording_granted() is False:
         raise ScreenError(_NO_PERMISSION)
 
@@ -386,6 +395,9 @@ async def list_windows() -> list[Window]:
     Raises ScreenError when Accessibility is missing. An empty list would have
     JARVIS say "nothing is open" — a lie with a remedy attached.
     """
+    if sys.platform == "win32":
+        return await asyncio.wait_for(asyncio.to_thread(list_windows_sync),
+                                      timeout=WINDOWS_TIMEOUT_SEC)
     rc, stdout, stderr = await _run("osascript", "-e", _WINDOWS_SCRIPT,
                                     timeout=WINDOWS_TIMEOUT_SEC)
     if rc != 0:
@@ -407,3 +419,236 @@ async def list_windows() -> list[Window]:
         if len(windows) >= MAX_WINDOWS:
             break
     return windows
+
+
+# ── Windows ────────────────────────────────────────────────────────────────
+#
+# The same two capabilities through Win32 via ctypes: GDI for the picture,
+# EnumWindows for the list. Nothing is spawned, nothing is written to disk —
+# the capture is never a file at all, only bytes in this process — and the
+# same rules hold: called only from a user-driven turn, never on a timer.
+
+def _png_encode(width: int, height: int, rgb: bytes) -> bytes:
+    """A truecolour PNG from packed RGB rows, with only zlib and struct."""
+    import zlib
+    stride = width * 3
+    raw = b"".join(b"\x00" + rgb[y * stride:(y + 1) * stride] for y in range(height))
+
+    def chunk(tag: bytes, data: bytes) -> bytes:
+        return (struct.pack(">I", len(data)) + tag + data
+                + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF))
+
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    return (_PNG_MAGIC + chunk(b"IHDR", ihdr)
+            + chunk(b"IDAT", zlib.compress(raw, 6)) + chunk(b"IEND", b""))
+
+
+def _win_monitors() -> list[tuple[int, int, int, int]]:
+    """(left, top, width, height) of each display, the primary one first."""
+    from ctypes import wintypes
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+
+    class MONITORINFO(ctypes.Structure):
+        _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT),
+                    ("rcWork", wintypes.RECT), ("dwFlags", wintypes.DWORD)]
+
+    found: list[tuple[bool, int, tuple[int, int, int, int]]] = []
+    PROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HMONITOR, wintypes.HDC,
+                              ctypes.POINTER(wintypes.RECT), wintypes.LPARAM)
+    user32.GetMonitorInfoW.argtypes = [wintypes.HMONITOR, ctypes.c_void_p]
+    user32.EnumDisplayMonitors.argtypes = [wintypes.HDC, ctypes.c_void_p, PROC,
+                                           wintypes.LPARAM]
+
+    def cb(hmon, _hdc, _rect, _lp):
+        info = MONITORINFO()
+        info.cbSize = ctypes.sizeof(MONITORINFO)
+        if user32.GetMonitorInfoW(hmon, ctypes.byref(info)):
+            r = info.rcMonitor
+            found.append((bool(info.dwFlags & 1), r.left,
+                          (r.left, r.top, r.right - r.left, r.bottom - r.top)))
+        return True
+
+    user32.EnumDisplayMonitors(None, None, PROC(cb), 0)
+    found.sort(key=lambda f: (not f[0], f[1]))
+    return [f[2] for f in found]
+
+
+def _capture_windows(display: int | None) -> Shot:
+    from ctypes import wintypes
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
+    user32.GetDC.restype = wintypes.HDC
+    user32.GetDC.argtypes = [wintypes.HWND]
+    user32.ReleaseDC.argtypes = [wintypes.HWND, wintypes.HDC]
+    gdi32.CreateCompatibleDC.restype = wintypes.HDC
+    gdi32.CreateCompatibleDC.argtypes = [wintypes.HDC]
+    gdi32.CreateCompatibleBitmap.restype = wintypes.HBITMAP
+    gdi32.CreateCompatibleBitmap.argtypes = [wintypes.HDC, ctypes.c_int, ctypes.c_int]
+    gdi32.SelectObject.restype = wintypes.HGDIOBJ
+    gdi32.SelectObject.argtypes = [wintypes.HDC, wintypes.HGDIOBJ]
+    gdi32.StretchBlt.argtypes = [wintypes.HDC] + [ctypes.c_int] * 4 + \
+        [wintypes.HDC] + [ctypes.c_int] * 4 + [wintypes.DWORD]
+    gdi32.GetDIBits.argtypes = [wintypes.HDC, wintypes.HBITMAP, wintypes.UINT,
+                                wintypes.UINT, ctypes.c_void_p, ctypes.c_void_p,
+                                wintypes.UINT]
+    gdi32.DeleteObject.argtypes = [wintypes.HGDIOBJ]
+    gdi32.DeleteDC.argtypes = [wintypes.HDC]
+    gdi32.SetStretchBltMode.argtypes = [wintypes.HDC, ctypes.c_int]
+    gdi32.SetBrushOrgEx.argtypes = [wintypes.HDC, ctypes.c_int, ctypes.c_int, ctypes.c_void_p]
+
+    # Physical pixels, not DPI-virtualised ones, for this thread only: at
+    # 150% scaling an unaware process would capture two-thirds of the screen.
+    prior_ctx = None
+    try:
+        user32.SetThreadDpiAwarenessContext.restype = ctypes.c_void_p
+        user32.SetThreadDpiAwarenessContext.argtypes = [ctypes.c_void_p]
+        prior_ctx = user32.SetThreadDpiAwarenessContext(ctypes.c_void_p(-4))
+    except AttributeError:                       # pragma: no cover - old Windows
+        pass
+
+    hdc_screen = mem = bmp = old = None
+    try:
+        monitors = _win_monitors()
+        if not monitors:
+            raise ScreenError("I couldn't find a display to look at, sir")
+        index = (display or 1) - 1
+        if index < 0 or index >= len(monitors):
+            raise ScreenError(f"there's no display {display}, sir — I can see "
+                              f"{len(monitors)}")
+        left, top, w, h = monitors[index]
+        scale = min(1.0, SHOT_MAX_EDGE / max(w, h))
+        tw, th = max(1, round(w * scale)), max(1, round(h * scale))
+
+        hdc_screen = user32.GetDC(None)
+        mem = gdi32.CreateCompatibleDC(hdc_screen)
+        bmp = gdi32.CreateCompatibleBitmap(hdc_screen, tw, th)
+        if not (hdc_screen and mem and bmp):
+            raise ScreenError("I couldn't get a picture of your screen, sir")
+        old = gdi32.SelectObject(mem, bmp)
+        gdi32.SetStretchBltMode(mem, 4)          # HALFTONE: a real downscale
+        gdi32.SetBrushOrgEx(mem, 0, 0, None)
+        SRCCOPY, CAPTUREBLT = 0x00CC0020, 0x40000000
+        if not gdi32.StretchBlt(mem, 0, 0, tw, th, hdc_screen, left, top, w, h,
+                                SRCCOPY | CAPTUREBLT):
+            raise ScreenError("I couldn't get a picture of your screen, sir")
+
+        class BITMAPINFOHEADER(ctypes.Structure):
+            _fields_ = [("biSize", wintypes.DWORD), ("biWidth", ctypes.c_long),
+                        ("biHeight", ctypes.c_long), ("biPlanes", wintypes.WORD),
+                        ("biBitCount", wintypes.WORD), ("biCompression", wintypes.DWORD),
+                        ("biSizeImage", wintypes.DWORD), ("biXPelsPerMeter", ctypes.c_long),
+                        ("biYPelsPerMeter", ctypes.c_long), ("biClrUsed", wintypes.DWORD),
+                        ("biClrImportant", wintypes.DWORD)]
+
+        bih = BITMAPINFOHEADER()
+        bih.biSize = ctypes.sizeof(BITMAPINFOHEADER)
+        bih.biWidth, bih.biHeight = tw, -th      # negative: top-down rows
+        bih.biPlanes, bih.biBitCount, bih.biCompression = 1, 32, 0
+        buf = ctypes.create_string_buffer(tw * th * 4)
+        gdi32.SelectObject(mem, old)             # GetDIBits wants it deselected
+        old = None
+        if gdi32.GetDIBits(mem, bmp, 0, th, buf, ctypes.byref(bih), 0) != th:
+            raise ScreenError("I couldn't get a picture of your screen, sir")
+        bgra = buf.raw
+    finally:
+        if old and mem:
+            gdi32.SelectObject(mem, old)
+        if bmp:
+            gdi32.DeleteObject(bmp)
+        if mem:
+            gdi32.DeleteDC(mem)
+        if hdc_screen:
+            user32.ReleaseDC(None, hdc_screen)
+        if prior_ctx:
+            user32.SetThreadDpiAwarenessContext(ctypes.c_void_p(prior_ctx))
+
+    # The blank-frame check, on a 32x32 grid of the pixels already in hand.
+    step_x, step_y = max(1, tw // BLANK_SAMPLE_EDGE), max(1, th // BLANK_SAMPLE_EDGE)
+    sample = []
+    for y in range(0, th, step_y):
+        row = y * tw * 4
+        for x in range(0, tw, step_x):
+            i = row + x * 4
+            sample.append((bgra[i], bgra[i + 1], bgra[i + 2]))
+    if _is_blank(sample):
+        raise ScreenError(
+            "your screen came back blank, sir — which usually means it's locked "
+            "or a secure prompt is up rather than that there's nothing there")
+
+    rgb = bytearray(tw * th * 3)
+    rgb[0::3] = bgra[2::4]
+    rgb[1::3] = bgra[1::4]
+    rgb[2::3] = bgra[0::4]
+    png = _png_encode(tw, th, bytes(rgb))
+    if len(png) > MAX_SHOT_BYTES:
+        raise ScreenError("that picture came out far too large to send, sir")
+    return Shot(png=png, width=tw, height=th)
+
+
+def list_windows_sync() -> list[Window]:
+    """Visible top-level windows, front to back (Windows only)."""
+    if sys.platform != "win32":
+        raise ScreenError("I couldn't read what's open, sir")
+    from ctypes import wintypes
+    import winplat
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    try:
+        dwmapi = ctypes.WinDLL("dwmapi")
+        dwmapi.DwmGetWindowAttribute.argtypes = [wintypes.HWND, wintypes.DWORD,
+                                                 ctypes.c_void_p, wintypes.DWORD]
+    except OSError:                              # pragma: no cover
+        dwmapi = None
+    user32.GetForegroundWindow.restype = wintypes.HWND
+    user32.GetWindowTextLengthW.argtypes = [wintypes.HWND]
+    user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    user32.IsWindowVisible.argtypes = [wintypes.HWND]
+    user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    user32.GetWindow.restype = wintypes.HWND
+    user32.GetWindow.argtypes = [wintypes.HWND, wintypes.UINT]
+    user32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
+
+    def pid_of(hwnd) -> int:
+        pid = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        return pid.value
+
+    fg = user32.GetForegroundWindow()
+    names: dict[int, str] = {}
+
+    def app_of(pid: int) -> str:
+        if pid not in names:
+            exe = winplat.process_image_name(pid)
+            names[pid] = exe[:-4] if exe.lower().endswith(".exe") else exe
+        return names[pid]
+
+    front_app = app_of(pid_of(fg)) if fg else ""
+    found: list[Window] = []
+    PROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    user32.EnumWindows.argtypes = [PROC, wintypes.LPARAM]
+
+    def cb(hwnd, _lp):
+        if not user32.IsWindowVisible(hwnd):
+            return True
+        if user32.GetWindow(hwnd, 4):            # GW_OWNER: dialogs, popups
+            return True
+        if user32.GetWindowLongW(hwnd, -20) & 0x80:   # WS_EX_TOOLWINDOW
+            return True
+        if dwmapi is not None:                   # cloaked: other desktops, UWP ghosts
+            cloaked = wintypes.DWORD()
+            if dwmapi.DwmGetWindowAttribute(hwnd, 14, ctypes.byref(cloaked),
+                                            ctypes.sizeof(cloaked)) == 0 and cloaked.value:
+                return True
+        n = user32.GetWindowTextLengthW(hwnd)
+        if n <= 0:
+            return True
+        buf = ctypes.create_unicode_buffer(n + 1)
+        user32.GetWindowTextW(hwnd, buf, n + 1)
+        title = buf.value.strip()
+        if not title or title == "Program Manager":
+            return True
+        app = app_of(pid_of(hwnd)) or "unknown"
+        found.append(Window(app=app, title=title, frontmost=bool(front_app) and app == front_app))
+        return len(found) < MAX_WINDOWS
+
+    user32.EnumWindows(PROC(cb), 0)
+    return found

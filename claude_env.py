@@ -48,6 +48,25 @@ SCRUBBED_ENV_KEYS = {"CLAUDECODE"}
 STREAM_LINE_LIMIT = 64 * 1024 * 1024  # 64 MiB per line
 
 
+def split_command(command: str) -> list[str]:
+    """`claude`'s configured command line as an argv prefix.
+
+    POSIX `shlex.split` treats a backslash as an escape, so on Windows it
+    turns `C:\\Users\\me\\.local\\bin\\claude.exe` into `C:Usersme.localbinclaude.exe`
+    and the brain can never start. A string that names an existing file is
+    taken whole (a path with spaces needs no quoting then); otherwise Windows
+    splits with `posix=False` and strips the quotes that mode leaves on.
+    """
+    import shlex
+    import sys
+    if os.path.isfile(command):
+        return [command]
+    if sys.platform == "win32":
+        parts = shlex.split(command, posix=False)
+        return [p[1:-1] if len(p) >= 2 and p[0] == p[-1] == '"' else p for p in parts]
+    return shlex.split(command)
+
+
 def child_env(base: dict[str, str] | None = None) -> dict[str, str]:
     """A copy of the environment with everything that would redirect or
     re-bill a Claude Code child removed. Everything else — PATH, HOME,

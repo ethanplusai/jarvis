@@ -717,8 +717,9 @@ def terminal(monkeypatch):
     import actions
     opened: list[str] = []
 
-    async def fake_open_terminal(command=""):
-        opened.append(command)
+    async def fake_open_terminal(command="", cwd=None):
+        opened.append(" && ".join(
+            p for p in (f"cd {cwd}" if cwd else "", command) if p))
         return {"success": True, "confirmation": "Terminal is open, sir."}
 
     monkeypatch.setattr(actions, "open_terminal", fake_open_terminal)

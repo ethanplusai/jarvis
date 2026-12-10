@@ -65,8 +65,14 @@ def wired(monkeypatch, tmp_path):
     root = tmp_path / "claude-browser"
     root.mkdir()
     relative = builds.write_spec(str(root), SPEC_BODY)
-    (root / builds.PLAN_DIR / "2026-09-03-plan.md").write_text(
-        PLAN, encoding="utf-8")
+    plan = root / builds.PLAN_DIR / "2026-09-03-plan.md"
+    plan.write_text(PLAN, encoding="utf-8")
+    # The plan IS the newer one. Said explicitly: written microseconds after
+    # the spec, the two can share an mtime on a coarse clock (Windows stamps
+    # from a ~15ms tick), and "newest" then depends on sort order.
+    import os as _os
+    spec_mtime = (root / relative).stat().st_mtime
+    _os.utime(plan, (spec_mtime + 1, spec_mtime + 1))
 
     server.cached_projects = [
         {"name": "claude-browser", "path": str(root), "branch": "main"}]

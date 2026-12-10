@@ -37,9 +37,88 @@ import asyncio
 import logging
 import re
 import shutil
+import sys
 from dataclasses import dataclass
+from pathlib import Path
 
 log = logging.getLogger("jarvis.dialog")
+
+IS_WINDOWS = sys.platform == "win32"
+
+# --- Windows -----------------------------------------------------------------
+#
+# There are no ttys and no AppleScript. The identity that replaces "the tty"
+# is the CONSOLE a pid is attached to, read by a short-lived helper
+# (win_console_key.py) because only a process without a console of its own
+# can attach to someone else's. The same three rules hold: identity, never
+# focus; a closed vocabulary, re-checked in the helper; nothing raises.
+_HELPER = Path(__file__).with_name("win_console_key.py")
+_WIN_HELPER_TIMEOUT = 5.0      # a Python start on Windows is ~100-300ms
+_CONSOLE_RE = re.compile(r"console:[0-9]+")
+
+
+def _helper_argv(*args: str) -> list[str]:
+    # -I: isolated mode, so nothing on the cwd or PYTHON* env is imported.
+    return [sys.executable, "-I", str(_HELPER), *args]
+
+
+def _win_flags() -> int:
+    import subprocess
+    return subprocess.DETACHED_PROCESS | subprocess.CREATE_NO_WINDOW
+
+
+def _console_for_pid_windows(pid: int) -> str | None:
+    import subprocess
+    try:
+        out = subprocess.run(_helper_argv("probe", str(pid)), capture_output=True,
+                             text=True, timeout=_WIN_HELPER_TIMEOUT,
+                             creationflags=_win_flags(),
+                             stdin=subprocess.DEVNULL)
+    except Exception as e:
+        log.warning(f"console lookup for pid {pid} failed: {e}")
+        return None
+    ident = out.stdout.strip()
+    if out.returncode != 0 or not _CONSOLE_RE.fullmatch(ident) or ident == "console:0":
+        return None
+    return ident
+
+
+async def _answer_windows(pid: int, normalized: str) -> str:
+    console = await tty_for_pid_async(pid)
+    if console is None:
+        # No console to attach to: the desktop app's sessions, a dead pid.
+        # Press nothing. `not_found` rather than `no_tty` when the process
+        # is alive, so the user hears "another application hosts it".
+        import winplat
+        return NOT_FOUND if winplat.pid_alive(pid) else NO_TTY
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *_helper_argv("press", str(pid), console, normalized),
+            stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE, creationflags=_win_flags())
+        stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=SEND_TIMEOUT)
+    except asyncio.TimeoutError:
+        try:
+            proc.kill()
+        except Exception:
+            pass
+        return FAILED
+    except Exception as e:
+        log.warning(f"console key helper failed to start: {e}")
+        return FAILED
+    result = stdout.decode("utf-8", "replace").strip()
+    if proc.returncode == 0 and result == "ok":
+        return SENT
+    if proc.returncode == 5:
+        log.warning(f"console for pid {pid} changed between lookup and press")
+        return NOT_FOUND
+    if proc.returncode == 3:
+        return NOT_FOUND
+    if proc.returncode == 4:
+        return NOT_PERMITTED
+    if proc.returncode == 2:
+        return BAD_KEY
+    return FAILED
 
 # --- outcomes ---------------------------------------------------------------
 SENT = "sent"
@@ -154,6 +233,8 @@ def tty_for_pid(pid) -> str | None:
         return None
     if pid <= 0:
         return None
+    if IS_WINDOWS:
+        return _console_for_pid_windows(pid)
     try:
         import subprocess
         out = subprocess.run(["ps", "-o", "tty=", "-p", str(pid)],
@@ -360,6 +441,12 @@ async def answer(pid: int, key: str) -> str:
         # get wrong.
         log.warning(f"refusing a key outside the vocabulary: {key!r}")
         return BAD_KEY
+    if IS_WINDOWS:
+        try:
+            return await _answer_windows(int(pid), normalized)
+        except Exception as e:
+            log.warning(f"answering a dialog for pid {pid} failed: {e}", exc_info=True)
+            return FAILED
     try:
         tty = await tty_for_pid_async(pid)
         if tty is None:
