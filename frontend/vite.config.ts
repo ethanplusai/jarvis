@@ -17,7 +17,9 @@ const SECURITY_HEADERS = {
 
 export default defineConfig({
   server: {
-    port: 5173,
+    // JARVIS_UI_PORT (5173-5180, the range OriginGuard trusts) when 5173 is taken.
+    port: Number(process.env.JARVIS_UI_PORT ?? 5173),
+    strictPort: true,
     headers: SECURITY_HEADERS,
     proxy: {
       "/ws": {

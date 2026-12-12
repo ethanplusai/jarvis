@@ -48,7 +48,7 @@ def client(monkeypatch, tmp_path):
         return b"MP3:" + text.encode()
 
     monkeypatch.setattr(server, "_synth_for_speech", fake_synth)
-    server._last_greeting_time = time.time()          # suppress the greeting by default
+    server._greeted = True                            # suppress the greeting by default
     # The voice page's own Origin. /ws/voice refuses any other, because a
     # socket that reaches _handle_utterance speaks with origin="user".
     with TestClient(server.app,
@@ -76,7 +76,7 @@ def test_connect_sends_config_and_idle(client):
 
 def test_greeting_is_spoken_through_the_scheduler(client):
     c, server = client
-    server._last_greeting_time = 0
+    server._greeted = False
     with c.websocket_connect("/ws/voice") as ws:
         seen = _drain_until(ws, lambda m: m["type"] == "audio")
         audio = seen[-1]

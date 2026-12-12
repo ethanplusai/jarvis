@@ -60,3 +60,9 @@ AGENTS.md
 # Always local — never tracked in the parent repo.
 .claude/worktrees/
 # <!-- orcha:managed:end -->
+
+# Local TTS model files (Kokoro), downloaded, not committed
+models/
+
+# JARVIS persistent brain snapshots (company data, never committed)
+Memory/
