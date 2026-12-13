@@ -13,6 +13,7 @@ interface StatusResponse {
   claude_code_installed: boolean;
   server_port: number;
   uptime_seconds: number;
+  voice_engine?: string;
   env_keys_set: {
     fish_audio: boolean;
     fish_voice_id: boolean;
@@ -20,9 +21,32 @@ interface StatusResponse {
   };
 }
 
+interface VoiceOption {
+  id: string;
+  name: string;
+  accent: string;
+  gender: string;
+}
+
+interface VoiceEngine {
+  id: string;
+  label: string;
+  available: boolean;
+  voice: string;
+  voices: VoiceOption[];
+}
+
+interface VoicesResponse {
+  active_engine: string;
+  chosen_engine: string;
+  engines: VoiceEngine[];
+}
+
 interface PreferencesResponse {
   user_name: string;
   honorific: string;
+  wake_word?: boolean;
+  activity?: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -70,6 +94,28 @@ function buildPanelHTML(): string {
       </div>
 
       <div class="settings-body">
+
+        <!-- Voice -->
+        <section class="settings-section" id="section-voice">
+          <h3>Voice</h3>
+          <p class="status-detail" id="voice-active">Loading voices…</p>
+
+          <div class="settings-field">
+            <label>Engine</label>
+            <select id="input-voice-engine"></select>
+          </div>
+
+          <div class="settings-field">
+            <label>Voice</label>
+            <select id="input-voice-name"></select>
+          </div>
+
+          <div class="settings-actions">
+            <button class="settings-btn" id="btn-voice-preview">&#9654; Preview</button>
+            <button class="settings-btn primary" id="btn-voice-use">Use this voice</button>
+          </div>
+          <p class="status-detail" id="voice-msg"></p>
+        </section>
 
         <!-- API Keys -->
         <section class="settings-section" id="section-api-keys">
@@ -125,6 +171,27 @@ function buildPanelHTML(): string {
               <option value="ma'am">Ma'am</option>
               <option value="none">None</option>
             </select>
+          </div>
+
+          <div class="settings-field">
+            <label>Wake word</label>
+            <select id="input-wake-word">
+              <option value="true">Only respond after I say "Jarvis"</option>
+              <option value="false">Respond to everything I say</option>
+            </select>
+          </div>
+
+          <div class="settings-field">
+            <label>Task animations</label>
+            <select id="input-activity">
+              <option value="true">On: animate around the orb while he works</option>
+              <option value="false">Off: just the orb</option>
+            </select>
+          </div>
+
+          <div class="settings-field">
+            <label>Preview an animation</label>
+            <div class="settings-input-row" id="activity-previews" style="flex-wrap:wrap;gap:6px"></div>
           </div>
 
           <div class="settings-actions">
@@ -224,12 +291,166 @@ async function loadPreferences() {
     const honEl = document.getElementById("input-honorific") as HTMLSelectElement;
     if (nameEl) nameEl.value = prefs.user_name || "";
     if (honEl) honEl.value = prefs.honorific || "sir";
+    const wakeEl = document.getElementById("input-wake-word") as HTMLSelectElement;
+    if (wakeEl) wakeEl.value = prefs.wake_word ? "true" : "false";
+    const actEl = document.getElementById("input-activity") as HTMLSelectElement;
+    if (actEl) actEl.value = prefs.activity === false ? "false" : "true";
   } catch (e) {
     console.error("[settings] failed to load preferences:", e);
   }
 }
 
+// ---------------------------------------------------------------------------
+// Voice picker
+// ---------------------------------------------------------------------------
+
+let voiceEngines: VoiceEngine[] = [];
+let previewAudio: HTMLAudioElement | null = null;
+
+function engineById(id: string): VoiceEngine | undefined {
+  return voiceEngines.find((e) => e.id === id);
+}
+
+function fillVoiceOptions(engineId: string, selected?: string) {
+  const sel = document.getElementById("input-voice-name") as HTMLSelectElement | null;
+  if (!sel) return;
+  const engine = engineById(engineId);
+  sel.innerHTML = "";
+  const voices = engine?.voices ?? [];
+  if (!voices.length) {
+    const opt = document.createElement("option");
+    opt.value = "";
+    opt.textContent = engineId === "fish" ? "Uses the Fish Voice ID below" : "No voices found";
+    sel.appendChild(opt);
+    sel.disabled = true;
+    return;
+  }
+  sel.disabled = false;
+  for (const v of voices) {
+    const opt = document.createElement("option");
+    opt.value = v.id;
+    opt.textContent = `${v.name} (${v.accent}, ${v.gender})`;
+    sel.appendChild(opt);
+  }
+  sel.value = selected && voices.some((v) => v.id === selected) ? selected : voices[0].id;
+}
+
+function setVoiceMsg(text: string) {
+  const el = document.getElementById("voice-msg");
+  if (el) el.textContent = text;
+}
+
+async function loadVoices() {
+  try {
+    const data = await apiGet<VoicesResponse>("/api/voices");
+    voiceEngines = data.engines;
+    const engineSel = document.getElementById("input-voice-engine") as HTMLSelectElement | null;
+    if (!engineSel) return;
+    engineSel.innerHTML = "";
+    for (const e of data.engines) {
+      const opt = document.createElement("option");
+      opt.value = e.id;
+      opt.textContent = e.available ? e.label : `${e.label} (not set up)`;
+      opt.disabled = !e.available;
+      engineSel.appendChild(opt);
+    }
+    const current = data.active_engine || data.engines.find((e) => e.available)?.id || "";
+    engineSel.value = current;
+    fillVoiceOptions(current, engineById(current)?.voice);
+    const active = document.getElementById("voice-active");
+    if (active) {
+      const e = engineById(data.active_engine);
+      const v = e?.voices.find((x) => x.id === e.voice);
+      active.textContent = e
+        ? `Speaking now with: ${e.label.split(" (")[0]}${v ? ` / ${v.name}` : ""}`
+        : "No voice available";
+    }
+  } catch (e) {
+    console.error("[settings] failed to load voices:", e);
+    setVoiceMsg("Could not load the voice list.");
+  }
+}
+
+function selectedVoice(): { engine: string; voice: string } {
+  const engine = (document.getElementById("input-voice-engine") as HTMLSelectElement).value;
+  const voice = (document.getElementById("input-voice-name") as HTMLSelectElement).value;
+  return { engine, voice };
+}
+
+async function previewVoice() {
+  const { engine, voice } = selectedVoice();
+  setVoiceMsg("Generating preview…");
+  try {
+    const res = await fetch("/api/voices/preview", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ engine, voice }),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      setVoiceMsg(`Preview failed: ${err.error ?? res.status}`);
+      return;
+    }
+    const url = URL.createObjectURL(await res.blob());
+    previewAudio?.pause();
+    previewAudio = new Audio(url);
+    previewAudio.onended = () => URL.revokeObjectURL(url);
+    await previewAudio.play();
+    setVoiceMsg("");
+  } catch (e) {
+    setVoiceMsg(`Preview failed: ${e}`);
+  }
+}
+
+async function useVoice() {
+  const { engine, voice } = selectedVoice();
+  const result = await apiPost<{ success: boolean; error?: string }>("/api/voices/select", { engine, voice });
+  if (result.success) {
+    setVoiceMsg("Saved. JARVIS uses this voice from his next sentence.");
+    await loadVoices();
+  } else {
+    setVoiceMsg(`Could not switch: ${result.error ?? "unknown error"}`);
+  }
+}
+
+const ACTIVITY_PREVIEWS: { label: string; body: Record<string, string> }[] = [
+  { label: "Coding", body: { kind: "coding", mode: "write", file: "server.py", ext: "py" } },
+  { label: "Tests", body: { kind: "coding", mode: "test" } },
+  { label: "Browsing", body: { kind: "browsing", mode: "browse" } },
+  { label: "Research", body: { kind: "research", mode: "search" } },
+  { label: "Files", body: { kind: "files", mode: "read", file: "report.docx", ext: "docx" } },
+  { label: "Memory", body: { kind: "memory", mode: "recall" } },
+  { label: "Desktop", body: { kind: "desktop", mode: "mouse" } },
+  { label: "Typing", body: { kind: "desktop", mode: "typing" } },
+  { label: "Build", body: { kind: "build", mode: "start" } },
+  { label: "Helpers", body: { kind: "swarm", mode: "start" } },
+  { label: "Holo screen", body: { kind: "holo" } },
+  { label: "Success", body: { kind: "result", outcome: "success" } },
+  { label: "Error", body: { kind: "result", outcome: "error" } },
+];
+
+function buildActivityPreviews() {
+  const host = document.getElementById("activity-previews");
+  if (!host || host.childElementCount) return;
+  for (const p of ACTIVITY_PREVIEWS) {
+    const b = document.createElement("button");
+    b.className = "settings-btn";
+    b.textContent = p.label;
+    b.addEventListener("click", () => { apiPost("/api/activity/preview", p.body).catch(() => {}); });
+    host.appendChild(b);
+  }
+}
+
 function wireEvents() {
+  buildActivityPreviews();
+  // Voice picker
+  document.getElementById("input-voice-engine")?.addEventListener("change", (ev) => {
+    const id = (ev.target as HTMLSelectElement).value;
+    fillVoiceOptions(id, engineById(id)?.voice);
+  });
+  document.getElementById("btn-voice-preview")?.addEventListener("click", previewVoice);
+  document.getElementById("btn-voice-use")?.addEventListener("click", useVoice);
+
   // Close
   document.getElementById("settings-close")?.addEventListener("click", closeSettings);
   document.getElementById("settings-backdrop")?.addEventListener("click", closeSettings);
@@ -274,6 +495,11 @@ function wireEvents() {
     const user_name = (document.getElementById("input-user-name") as HTMLInputElement).value.trim();
     const honorific = (document.getElementById("input-honorific") as HTMLSelectElement).value;
     await apiPost("/api/settings/preferences", { user_name, honorific });
+    const wake = (document.getElementById("input-wake-word") as HTMLSelectElement).value;
+    await apiPost("/api/settings/keys", { key_name: "JARVIS_WAKE_WORD", key_value: wake });
+    const act = (document.getElementById("input-activity") as HTMLSelectElement).value;
+    await apiPost("/api/settings/keys", { key_name: "JARVIS_ACTIVITY", key_value: act });
+    window.dispatchEvent(new CustomEvent("jarvis-activity-pref", { detail: act === "true" }));
     await loadStatus();
   });
 
@@ -328,7 +554,7 @@ async function advanceSetup() {
     if (nav) nav.style.display = "none";
 
     // Show all sections
-    ["section-api-keys", "section-status", "section-preferences", "section-sysinfo"].forEach((id) => {
+    ["section-voice", "section-api-keys", "section-status", "section-preferences", "section-sysinfo"].forEach((id) => {
       const el = document.getElementById(id);
       if (el) el.style.display = "";
     });
@@ -362,9 +588,10 @@ export async function openSettings() {
   // Load data
   const status = await loadStatus();
   await loadPreferences();
+  await loadVoices();
 
-  // Check for first-time setup
-  if (status && !status.env_keys_set.fish_audio) {
+  // First-time setup only when he has no voice at all; a free voice counts.
+  if (status && !status.env_keys_set.fish_audio && !status.voice_engine) {
     enterSetupMode();
   }
 }
@@ -388,7 +615,7 @@ export function isSettingsOpen(): boolean {
 export async function checkFirstTimeSetup(): Promise<boolean> {
   try {
     const status = await apiGet<StatusResponse>("/api/settings/status");
-    if (!status.env_keys_set.fish_audio) {
+    if (!status.env_keys_set.fish_audio && !status.voice_engine) {
       openSettings();
       return true;
     }

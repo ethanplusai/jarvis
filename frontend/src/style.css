@@ -481,3 +481,48 @@ html, body {
 }
 #hush:hover { color: #eaf8ff; border-color: rgba(79, 209, 255, 0.75); }
 #hush[hidden] { display: none; }
+
+/* ── Chat mirror + abilities panel ─────────────────────────────── */
+.chat-toggle {
+  position: fixed; left: 18px; bottom: 18px; z-index: 40;
+  width: 42px; height: 42px; border-radius: 50%;
+  background: rgba(20, 30, 45, 0.7); border: 1px solid rgba(120, 180, 255, 0.35);
+  color: #cfe3ff; font-size: 18px; cursor: pointer; backdrop-filter: blur(8px);
+}
+.chat-toggle:hover { border-color: rgba(120, 180, 255, 0.8); }
+.chat-panel {
+  position: fixed; left: 18px; bottom: 72px; z-index: 40;
+  width: min(420px, calc(100vw - 36px)); height: min(70vh, 640px);
+  display: none; flex-direction: column;
+  background: rgba(8, 14, 24, 0.86); border: 1px solid rgba(120, 180, 255, 0.25);
+  border-radius: 12px; backdrop-filter: blur(14px); color: #d8e6f7;
+  font: 13px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
+}
+.chat-panel.open { display: flex; }
+.chat-header { display: flex; align-items: center; justify-content: space-between; padding: 8px 10px; border-bottom: 1px solid rgba(120, 180, 255, 0.15); }
+.chat-tabs { display: flex; gap: 6px; }
+.chat-tab { background: none; border: 1px solid transparent; color: #8fb0d6; padding: 4px 10px; border-radius: 6px; cursor: pointer; letter-spacing: 0.05em; text-transform: uppercase; font-size: 11px; }
+.chat-tab.active { color: #e6f1ff; border-color: rgba(120, 180, 255, 0.4); background: rgba(80, 140, 220, 0.12); }
+.chat-close { background: none; border: none; color: #8fb0d6; font-size: 20px; cursor: pointer; }
+.chat-pane { flex: 1; min-height: 0; flex-direction: column; display: flex; }
+.chat-list { flex: 1; overflow-y: auto; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+.chat-row { padding: 6px 9px; border-radius: 8px; background: rgba(255, 255, 255, 0.03); }
+.chat-head { display: flex; justify-content: space-between; font-size: 10px; letter-spacing: 0.06em; text-transform: uppercase; opacity: 0.7; margin-bottom: 2px; }
+.chat-text { white-space: pre-wrap; word-break: break-word; }
+.chat-user { background: rgba(80, 140, 220, 0.14); }
+.chat-jarvis { background: rgba(255, 255, 255, 0.05); }
+.chat-tool .chat-text { font-family: ui-monospace, Consolas, monospace; font-size: 11px; color: #9fc4a8; }
+.chat-ignored { opacity: 0.45; font-style: italic; }
+.chat-form { display: flex; gap: 6px; padding: 8px; border-top: 1px solid rgba(120, 180, 255, 0.15); }
+.chat-input { flex: 1; background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(120, 180, 255, 0.25); border-radius: 6px; color: #e6f1ff; padding: 7px 9px; font: inherit; }
+.chat-send { background: rgba(80, 140, 220, 0.25); border: 1px solid rgba(120, 180, 255, 0.4); color: #e6f1ff; border-radius: 6px; padding: 0 12px; cursor: pointer; }
+.abil-pane { flex: 1; overflow-y: auto; padding: 10px 14px; }
+.abil-title { margin: 10px 0 6px; font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: #8fb0d6; }
+.abil-system { display: flex; gap: 8px; padding: 3px 0; }
+.abil-name { min-width: 92px; color: #e6f1ff; }
+.abil-detail { opacity: 0.8; }
+.abil-group { margin: 4px 0; }
+.abil-group summary { cursor: pointer; padding: 3px 0; }
+.abil-group ul { margin: 4px 0 6px 16px; padding: 0; columns: 2; font-family: ui-monospace, Consolas, monospace; font-size: 11px; opacity: 0.85; }
+.chat-muted { opacity: 0.6; }

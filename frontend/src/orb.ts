@@ -15,24 +15,83 @@ import * as THREE from "three";
 // drawn inward, in a cooler colour -- unmistakably not "about to answer".
 export type OrbState = "idle" | "listening" | "thinking" | "speaking" | "compacting";
 
+/**
+ * Everything here is optional and multiplies/overrides what the state already
+ * chose, so an orb nobody calls `setStyle` on behaves exactly as before. It is
+ * how a task animation (browsing, building, an error...) tints and pulses the
+ * same orb instead of drawing a different one.
+ */
+export interface OrbStyle {
+  color?: number;        // 0xRRGGBB: tint for particles and lines
+  colorRate?: number;    // how fast the tint is reached (default 0.015)
+  radiusScale?: number;  // multiplies the state's radius
+  brightness?: number;   // multiplies the state's brightness
+  speed?: number;        // multiplies the state's drift speed
+  lines?: number;        // overrides the state's connection-line amount (0-1)
+  reach?: number;        // how far apart two points may be and still be linked (default 8)
+  electrons?: number;    // overrides the electron spawn rate
+  rate?: number;         // easing toward targets (default 0.02; higher = snappier)
+  shake?: number;        // camera jitter, in world units
+}
+
+export interface OrbOptions {
+  /** Size from the canvas's own box (not the window) and track its resizes. */
+  embedded?: boolean;
+  /** Transparent background, so 2D layers can sit behind the orb. */
+  transparent?: boolean;
+  cameraZ?: number;      // default 80; larger leaves room around the orb
+  particles?: number;    // default 2000
+}
+
+/**
+ * Reshapes what is DRAWN, never the simulation: given a particle where it would
+ * appear (view-aligned, orb centre at 0), write where to put it into `out` and
+ * return how brightly to draw it (1 = as usual).
+ */
+export type OrbDeform = (x: number, y: number, z: number, i: number, radius: number, out: Float32Array) => number;
+
 export interface Orb {
+  /** `look` holds while the shape does, on top of whatever setStyle chose. */
+  setDeform(fn: OrbDeform | null, look?: Pick<OrbStyle, "lines" | "brightness">): void;
   setState(s: OrbState): void;
   setAnalyser(a: AnalyserNode | null): void;
+  /** Drive the audio response by hand (0-1) when there is no analyser. */
+  setLevels(bass: number, mid: number): void;
+  setStyle(style: OrbStyle | null): void;
+  /** Pull the camera back (or in) so the orb leaves room around it for task animations. */
+  /** Raise the orb by a fraction of the view height, to leave a floor beneath it. */
+  setLift(fraction: number): void;
+  /** Slide the orb left by a fraction of the view width. */
+  setShift(fraction: number): void;
+  setCameraZ(z: number): void;
+  /** The colour the orb's canvas is cleared to (ignored when transparent). */
+  setClearColor(hex: number): void;
+  setPaused(paused: boolean): void;
+  /** Where the orb is on its canvas, in CSS pixels. */
+  getMetrics(): { widthPx: number; heightPx: number; liftPx: number; radiusPx: number };
   destroy(): void;
 }
 
-export function createOrb(canvas: HTMLCanvasElement): Orb {
+export function createOrb(canvas: HTMLCanvasElement, opts: OrbOptions = {}): Orb {
   let destroyed = false;
-  const N = 2000;
+  let slide = 0, lift = 0;
+  const N = opts.particles ?? 2000;
+  const embedded = !!opts.embedded;
+  const sizeNow = () => embedded
+    ? { w: Math.max(1, canvas.clientWidth), h: Math.max(1, canvas.clientHeight) }
+    : { w: window.innerWidth, h: window.innerHeight };
 
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
-  renderer.setPixelRatio(window.devicePixelRatio);
-  renderer.setSize(window.innerWidth, window.innerHeight);
-  renderer.setClearColor(0x050508, 1);
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: !!opts.transparent });
+  renderer.setPixelRatio(embedded ? Math.min(window.devicePixelRatio, 2) : window.devicePixelRatio);
+  const first = sizeNow();
+  renderer.setSize(first.w, first.h, !embedded);
+  if (opts.transparent) renderer.setClearColor(0x000000, 0);
+  else renderer.setClearColor(0x050508, 1);
 
   const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 1, 1000);
-  camera.position.z = 80;
+  const camera = new THREE.PerspectiveCamera(45, first.w / first.h, 1, 1000);
+  camera.position.z = opts.cameraZ ?? 80;
+  let cameraZ = camera.position.z;
 
   // ── Particles ──
   const geo = new THREE.BufferGeometry();
@@ -50,7 +109,16 @@ export function createOrb(canvas: HTMLCanvasElement): Orb {
     phase[i] = Math.random() * 1000;
   }
 
-  geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+  // `shown` is what is drawn: a copy of the simulation, optionally reshaped.
+  const shown = pos.slice();
+  const tone = new Float32Array(N * 3).fill(1);
+  const moved = new Float32Array(3);
+  const turn = new THREE.Matrix4();
+  let deform: OrbDeform | null = null;
+  let look: Pick<OrbStyle, "lines" | "brightness"> = {};
+
+  geo.setAttribute("position", new THREE.BufferAttribute(shown, 3));
+  geo.setAttribute("color", new THREE.BufferAttribute(tone, 3));
 
   const mat = new THREE.PointsMaterial({
     color: 0x4ca8e8, size: 0.4, transparent: true, opacity: 0.6,
@@ -121,12 +189,19 @@ export function createOrb(canvas: HTMLCanvasElement): Orb {
   let analyser: AnalyserNode | null = null;
   let freqData = new Uint8Array(64);
   let bass = 0, mid = 0;
+  let manualBass = 0, manualMid = 0;
+
+  // ── Task-animation overrides (see OrbStyle); empty = unchanged behaviour ──
+  let style: OrbStyle = {};
+  let paused = false;
+  const tint = new THREE.Color();
 
   const clock = new THREE.Clock();
 
   function animate() {
     if (destroyed) return;
     requestAnimationFrame(animate);
+    if (paused) return;
     const t = clock.getElapsedTime();
 
     switch (state) {
@@ -149,12 +224,21 @@ export function createOrb(canvas: HTMLCanvasElement): Orb {
         targetLineAmount = 0.0; targetElectronRate = 0; break;
     }
 
-    currentRadius += (targetRadius - currentRadius) * 0.02;
-    currentSpeed += (targetSpeed - currentSpeed) * 0.02;
-    currentBright += (targetBright - currentBright) * 0.02;
-    currentSize += (targetSize - currentSize) * 0.02;
-    lineAmount += (targetLineAmount - lineAmount) * 0.02;
-    electronSpawnRate += (targetElectronRate - electronSpawnRate) * 0.02;
+    // A task animation may bend what the state chose (all optional).
+    if (style.radiusScale !== undefined) targetRadius *= style.radiusScale;
+    const brighten = look.brightness ?? style.brightness, webbing = look.lines ?? style.lines;
+    if (brighten !== undefined) targetBright *= brighten;
+    if (style.speed !== undefined) targetSpeed *= style.speed;
+    if (webbing !== undefined) targetLineAmount = webbing;
+    if (style.electrons !== undefined) targetElectronRate = style.electrons;
+    const ease = style.rate ?? 0.02;
+
+    currentRadius += (targetRadius - currentRadius) * ease;
+    currentSpeed += (targetSpeed - currentSpeed) * ease;
+    currentBright += (targetBright - currentBright) * ease;
+    currentSize += (targetSize - currentSize) * ease;
+    lineAmount += (targetLineAmount - lineAmount) * ease;
+    electronSpawnRate += (targetElectronRate - electronSpawnRate) * ease;
 
     // Transition energy
     if (state !== lastState) { transitionEnergy = 1.0; lastState = state; }
@@ -173,6 +257,8 @@ export function createOrb(canvas: HTMLCanvasElement): Orb {
       for (let i = 0; i < 8; i++) bSum += freqData[i];
       for (let i = 8; i < 24; i++) mSum += freqData[i];
       bass = bSum / (8 * 255); mid = mSum / (16 * 255);
+    } else {
+      bass = manualBass; mid = manualMid;
     }
 
     // Depth Z breathing
@@ -191,7 +277,7 @@ export function createOrb(canvas: HTMLCanvasElement): Orb {
 
     // ── Update particles ──
     const p = geo.getAttribute("position") as THREE.BufferAttribute;
-    const a = p.array as Float32Array;
+    const a = pos;
 
     for (let i = 0; i < N; i++) {
       const i3 = i * 3;
@@ -227,25 +313,40 @@ export function createOrb(canvas: HTMLCanvasElement): Orb {
     }
     p.needsUpdate = true;
 
+    if (deform) {
+      // Spin is applied here instead, so a shape stays facing the viewer.
+      const m = turn.makeRotationFromEuler(points.rotation.set(spinX, spinY, spinZ)).elements;
+      for (let i = 0; i < N; i++) {
+        const i3 = i * 3, x = a[i3], y = a[i3 + 1], z = a[i3 + 2];
+        const vx = m[0] * x + m[4] * y + m[8] * z, vy = m[1] * x + m[5] * y + m[9] * z, vz = m[2] * x + m[6] * y + m[10] * z;
+        moved[0] = vx; moved[1] = vy; moved[2] = vz;
+        const glow = deform(vx, vy, vz, i, currentRadius, moved);
+        shown[i3] = moved[0]; shown[i3 + 1] = moved[1]; shown[i3 + 2] = moved[2];
+        tone[i3] = tone[i3 + 1] = tone[i3 + 2] = glow;
+      }
+      points.rotation.set(0, 0, 0); lines.rotation.set(0, 0, 0);
+      (geo.getAttribute("color") as THREE.BufferAttribute).needsUpdate = true;
+    } else shown.set(a);
+
     // ── Update lines ──
     if (lineAmount > 0.01) {
       const lp = lineGeo.getAttribute("position") as THREE.BufferAttribute;
       const la = lp.array as Float32Array;
       let lineCount = 0;
-      const maxDist = lineDistance * (1 + bass * 0.5);
+      const maxDist = (style.reach ?? lineDistance) * (1 + bass * 0.5);
       const maxDistSq = maxDist * maxDist;
       const step = Math.max(1, Math.floor(N / 600));
 
       for (let i = 0; i < N && lineCount < MAX_LINES; i += step) {
         const i3 = i * 3;
-        const x1 = a[i3], y1 = a[i3 + 1], z1 = a[i3 + 2];
+        const x1 = shown[i3], y1 = shown[i3 + 1], z1 = shown[i3 + 2];
         for (let j = i + step; j < N && lineCount < MAX_LINES; j += step) {
           const j3 = j * 3;
-          const dx = a[j3] - x1, dy = a[j3 + 1] - y1, dz = a[j3 + 2] - z1;
+          const dx = shown[j3] - x1, dy = shown[j3 + 1] - y1, dz = shown[j3 + 2] - z1;
           if (dx * dx + dy * dy + dz * dz < maxDistSq) {
             const idx = lineCount * 6;
             la[idx] = x1; la[idx+1] = y1; la[idx+2] = z1;
-            la[idx+3] = a[j3]; la[idx+4] = a[j3+1]; la[idx+5] = a[j3+2];
+            la[idx+3] = shown[j3]; la[idx+4] = shown[j3+1]; la[idx+5] = shown[j3+2];
             lineCount++;
           }
         }
@@ -307,31 +408,45 @@ export function createOrb(canvas: HTMLCanvasElement): Orb {
     ep.needsUpdate = true;
 
     // Electrons follow the same rotation/position as the main group
-    electrons.rotation.x = spinX; electrons.rotation.y = spinY; electrons.rotation.z = spinZ;
+    if (deform) electrons.rotation.set(0, 0, 0);
+    else { electrons.rotation.x = spinX; electrons.rotation.y = spinY; electrons.rotation.z = spinZ; }
     electrons.position.z = cloudZ;
 
     mat.opacity = currentBright + bass * 0.08;
     mat.size = currentSize + bass * 0.05;
 
-    if (state === "thinking") { mat.color.lerp(new THREE.Color(0x6ec4ff), 0.015); lineMat.color.lerp(new THREE.Color(0x6ec4ff), 0.015); }
+    if (style.color !== undefined) { const r = style.colorRate ?? 0.015; tint.setHex(style.color); mat.color.lerp(tint, r); lineMat.color.lerp(tint, r); }
+    else if (state === "thinking") { mat.color.lerp(new THREE.Color(0x6ec4ff), 0.015); lineMat.color.lerp(new THREE.Color(0x6ec4ff), 0.015); }
     else if (state === "speaking") { mat.color.lerp(new THREE.Color(0x5ab8f0), 0.015); lineMat.color.lerp(new THREE.Color(0x5ab8f0), 0.015); }
     else if (state === "compacting") { mat.color.lerp(new THREE.Color(0x3a5f8a), 0.03); lineMat.color.lerp(new THREE.Color(0x3a5f8a), 0.03); }   // desaturated, cooler
     else { mat.color.lerp(new THREE.Color(0x4ca8e8), 0.015); lineMat.color.lerp(new THREE.Color(0x4ca8e8), 0.015); }
 
-    camera.position.x = Math.sin(t * 0.02) * 5;
-    camera.position.y = Math.cos(t * 0.03) * 3;
+    const jitter = style.shake ?? 0;
+    camera.position.x = Math.sin(t * 0.02) * 5 + (jitter ? (Math.random() - 0.5) * jitter : 0);
+    camera.position.y = Math.cos(t * 0.03) * 3 + (jitter ? (Math.random() - 0.5) * jitter : 0);
     camera.lookAt(0, 0, cloudZ * 0.2);
 
     renderer.render(scene, camera);
   }
 
+  function applyView() {
+    const s = sizeNow();
+    if (slide || lift) camera.setViewOffset(s.w, s.h, s.w * slide, s.h * lift, s.w, s.h);
+    else if (camera.view?.enabled) camera.clearViewOffset();
+  }
+
   function onResize() {
-    camera.aspect = window.innerWidth / window.innerHeight;
+    const s = sizeNow();
+    camera.aspect = s.w / s.h;
     camera.updateProjectionMatrix();
-    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setSize(s.w, s.h, !embedded);
+    applyView();
   }
 
   window.addEventListener("resize", onResize);
+  // An embedded orb follows its own box, which changes without a window resize.
+  const box = embedded && typeof ResizeObserver !== "undefined" ? new ResizeObserver(onResize) : null;
+  box?.observe(canvas);
   animate();
 
   return {
@@ -340,10 +455,33 @@ export function createOrb(canvas: HTMLCanvasElement): Orb {
       analyser = a;
       if (a) freqData = new Uint8Array(a.frequencyBinCount);
     },
+    setDeform(fn: OrbDeform | null, over?: Pick<OrbStyle, "lines" | "brightness">) {
+      deform = fn;
+      look = (fn && over) || {};
+      mat.vertexColors = !!fn; mat.needsUpdate = true;
+    },
+    setLevels(b: number, m: number) { manualBass = b; manualMid = m; },
+    setStyle(s: OrbStyle | null) { style = s ?? {}; },
+    setCameraZ(z: number) { cameraZ = z; camera.position.z = z; },
+    // Slide the orb left by a fraction of the view width, without moving the canvas.
+    setShift(fraction: number) { slide = fraction; applyView(); },
+    setLift(fraction: number) { lift = fraction; applyView(); },
+    setClearColor(hex: number) { if (!opts.transparent) renderer.setClearColor(hex, 1); },
+    setPaused(p: boolean) { paused = p; },
+    getMetrics() {
+      const s = sizeNow();
+      // The camera sees (2 * z * tan(fov / 2)) world units top to bottom.
+      const unitsTall = 2 * cameraZ * Math.tan((45 / 2) * Math.PI / 180);
+      return { widthPx: s.w, heightPx: s.h, liftPx: s.h * lift, radiusPx: currentRadius * (s.h / unitsTall) };
+    },
     destroy() {
       destroyed = true;
       window.removeEventListener("resize", onResize);
+      box?.disconnect();
       renderer.dispose();
+      // Release the GPU context now, not whenever the browser gets round to it:
+      // a page with many orbs would otherwise hit the per-page WebGL cap.
+      renderer.forceContextLoss();
     },
   };
 }

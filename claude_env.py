@@ -21,6 +21,8 @@ updated is the one nobody notices.
 from __future__ import annotations
 
 import os
+import shlex
+import sys
 
 # Every ANTHROPIC_* variable, not just the key: the base URL and the model
 # override redirect a child just as effectively as credentials do.
@@ -56,3 +58,74 @@ def child_env(base: dict[str, str] | None = None) -> dict[str, str]:
     return {k: v for k, v in source.items()
             if not k.startswith(SCRUBBED_ENV_PREFIXES)
             and k not in SCRUBBED_ENV_KEYS}
+
+
+def resolve_claude(configured: str | None = None) -> str:
+    """The `claude` to launch: the configured path, else the one on PATH.
+
+    On Windows, npm installs `claude.cmd`, a batch wrapper. A batch file runs
+    under cmd.exe, which ends the command at the first line break inside an
+    argument: `--append-system-prompt` with a newline in it silently dropped
+    every flag after it (`--mcp-config`, `--add-dir`, `--chrome`), so the
+    brain started with no MCP servers at all. The wrapper only forwards to
+    the real `claude.exe` beside it in node_modules, so that is launched
+    directly instead, and arguments reach it intact.
+    """
+    import shutil
+    path = configured or shutil.which("claude") or "claude"
+    if sys.platform == "win32" and path.lower().endswith((".cmd", ".bat")):
+        exe = (os.path.join(os.path.dirname(path), "node_modules", "@anthropic-ai",
+                            "claude-code", "bin", "claude.exe"))
+        if os.path.isfile(exe):
+            return exe
+    return path
+
+
+def split_command(command: str) -> list[str]:
+    """Turn the configured `claude` command into argv.
+
+    It is usually a bare path, but tests and power users pass a prefix such as
+    `python fake_brain.py`. POSIX shlex treats a backslash as an escape, which
+    turns a Windows path such as `C:/Users/me/claude.exe` written with
+    backslashes into `C:Usersmeclaude.exe`, so on
+    Windows the command is split the cmd.exe way and its quotes stripped. A
+    command that names an existing file is never split, so a path with spaces
+    survives on either platform.
+    """
+    if os.path.isfile(command):
+        return [command]
+    if sys.platform != "win32":
+        return shlex.split(command)
+    return [part[1:-1] if len(part) >= 2 and part[0] == part[-1] == '"' else part
+            for part in shlex.split(command, posix=False)]
+
+
+def _kill_descendants(proc) -> None:
+    """Windows: kill everything `proc` started. TerminateProcess ends the one
+    process it is given, so claude.exe's tool shells and MCP servers would
+    outlive it, still holding the project directory. POSIX needs none of
+    this: the children are reaped through their own pipes closing."""
+    if sys.platform != "win32":
+        return
+    try:
+        import psutil
+        children = psutil.Process(proc.pid).children(recursive=True)
+    except Exception:
+        return
+    for child in children:
+        try:
+            child.kill()
+        except Exception:
+            pass
+
+
+def terminate(proc) -> None:
+    """Ask a Claude Code child to stop: SIGTERM, or on Windows its whole tree."""
+    _kill_descendants(proc)
+    proc.terminate()
+
+
+def kill(proc) -> None:
+    """Stop a Claude Code child now: SIGKILL, or on Windows its whole tree."""
+    _kill_descendants(proc)
+    proc.kill()

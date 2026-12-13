@@ -96,7 +96,8 @@ declare const webkitSpeechRecognition: any;
 export function createMicMonitor(
   onLevel: (level: number) => void,
   onEvent: (event: string) => void
-): { sawSpeech(): void } {
+): { sawSpeech(): void; readSpectrum(out: Uint8Array<ArrayBuffer>): boolean } {
+  let spectrum: AnalyserNode | null = null;
   let lastLoudAt = 0;
   let lastResultAt = Date.now();
   let complainedAt = 0;
@@ -107,6 +108,7 @@ export function createMicMonitor(
     const analyser = ctx.createAnalyser();
     analyser.fftSize = 512;
     source.connect(analyser);
+    spectrum = analyser;
     const buf = new Uint8Array(analyser.fftSize);
     onEvent("mic monitor attached");
 
@@ -139,6 +141,10 @@ export function createMicMonitor(
 
   return {
     sawSpeech() { lastResultAt = Date.now(); },
+    readSpectrum(out: Uint8Array<ArrayBuffer>) {
+      spectrum?.getByteFrequencyData(out);
+      return !!spectrum;
+    },
   };
 }
 
@@ -160,6 +166,10 @@ export function createVoiceInput(
   let paused = false;
   let waitingForRetry = false;
   let retryDelay = 1000;
+  // Backoff for `network` errors: the recogniser used to restart ~1/s while
+  // Google's speech service was refusing it, which only kept it refusing.
+  // Grows 2s, 4s ... 30s; reset as soon as anything is heard.
+  let netDelay = 2000;
   let lastInterimAt = 0;
   let pendingInterim: string | null = null;
   let interimFlush: ReturnType<typeof setTimeout> | null = null;
@@ -338,6 +348,7 @@ export function createVoiceInput(
       }
     }
     interim = interim.trim();
+    if (interim) netDelay = 2000;          // the service answered: forget the backoff
     if (!interim) return;
     const wait = INTERIM_THROTTLE_MS - (Date.now() - lastInterimAt);
     if (wait <= 0) {
@@ -372,7 +383,16 @@ export function createVoiceInput(
     } else if (event.error === "audio-capture") {
       onError("Another app has taken the microphone — quit it, then reload.");
     } else if (event.error === "network") {
-      onError("Speech recognition lost its connection — that sentence was dropped.");
+      onError("Speech recognition lost its connection — retrying shortly.");
+      waitingForRetry = true;
+      const delay = netDelay;
+      netDelay = Math.min(netDelay * 2, RETRY_MAX_MS);
+      if (retryTimer) clearTimeout(retryTimer);
+      retryTimer = setTimeout(() => {
+        retryTimer = null;
+        waitingForRetry = false;
+        if (shouldListen && !paused && !anyoneListening()) startSpare();
+      }, delay);
     } else {
       onError(`Speech recognition error: ${event.error}`);
     }
