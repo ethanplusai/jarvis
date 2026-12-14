@@ -1,4 +1,4 @@
-"""The daily briefing: today's Google Calendar events and the day's weather.
+"""The daily briefing: today's Google Calendar events, unread email and the weather.
 
 WHY JARVIS HAS ITS OWN GOOGLE SIGN-IN. The brain reaches Google Calendar
 through an MCP server, and that sign-in belongs to Claude Code: it lives in
@@ -43,6 +43,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta
+from email.utils import parseaddr
 from pathlib import Path
 from typing import Optional
 
@@ -50,11 +51,18 @@ import data_paths
 
 log = logging.getLogger("jarvis.briefing")
 
-SCOPE = "https://www.googleapis.com/auth/calendar.readonly"
+CALENDAR_SCOPE = "https://www.googleapis.com/auth/calendar.readonly"
+# Headers and labels only: sender, subject, date, unread count. The page
+# never needs a message body, so it never asks to read one.
+GMAIL_SCOPE = "https://www.googleapis.com/auth/gmail.metadata"
+SCOPES = (CALENDAR_SCOPE, GMAIL_SCOPE)
+SCOPE = " ".join(SCOPES)
 AUTH_ENDPOINT = "https://accounts.google.com/o/oauth2/v2/auth"
 TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token"
 REVOKE_ENDPOINT = "https://oauth2.googleapis.com/revoke"
 CALENDAR_API = "https://www.googleapis.com/calendar/v3"
+GMAIL_API = "https://gmail.googleapis.com/gmail/v1"
+MAX_UNREAD_SHOWN = 10
 DEFAULT_REDIRECT_URI = "http://localhost:5173/api/briefing/google/callback"
 
 # A sign-in the user started and has not finished. Ten minutes is far longer
@@ -98,6 +106,15 @@ def status() -> str:
     if client_config() is None:
         return "not_configured"
     return "connected" if _load_refresh_token() else "not_connected"
+
+
+def mail_status() -> str:
+    """As `status`, plus `needs_reconnect`: signed in before email was part
+    of the page, so the stored grant has no Gmail scope yet."""
+    state = status()
+    if state != "connected":
+        return state
+    return "connected" if GMAIL_SCOPE in granted_scopes() else "needs_reconnect"
 
 
 # ── sign-in ─────────────────────────────────────────────────────────────────
@@ -174,7 +191,8 @@ def finish_auth(state: str, code: str) -> None:
     if not isinstance(refresh, str) or not refresh:
         raise BriefingError("Google did not return a refresh token, so the page "
                             "could not stay signed in. Try connecting again.")
-    _save_refresh_token(refresh)
+    granted = body.get("scope") if isinstance(body.get("scope"), str) else SCOPE
+    _save_refresh_token(refresh, granted)
     _remember_access(body)
 
 
@@ -198,18 +216,30 @@ def disconnect() -> None:
 
 # ── token storage ───────────────────────────────────────────────────────────
 
-def _load_refresh_token() -> Optional[str]:
+def _read_token_file() -> dict:
     try:
         body = json.loads(token_path().read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return None
-    value = body.get("refresh_token") if isinstance(body, dict) else None
+        return {}
+    return body if isinstance(body, dict) else {}
+
+
+def _load_refresh_token() -> Optional[str]:
+    value = _read_token_file().get("refresh_token")
     return value if isinstance(value, str) and value else None
 
 
-def _save_refresh_token(refresh: str) -> None:
+def granted_scopes() -> set[str]:
+    """What the stored sign-in was actually granted. Google may grant less
+    than was asked (the user can untick a box), so this is read back from
+    the token response rather than assumed."""
+    value = _read_token_file().get("scope")
+    return set(value.split()) if isinstance(value, str) else set()
+
+
+def _save_refresh_token(refresh: str, granted: str = SCOPE) -> None:
     path = token_path()
-    text = json.dumps({"refresh_token": refresh, "scope": SCOPE,
+    text = json.dumps({"refresh_token": refresh, "scope": granted,
                        "saved_at": time.time()}, indent=2) + "\n"
     if not data_paths._write_atomically(path, text):
         raise BriefingError("Signed in, but the token could not be saved to disk.")
@@ -290,8 +320,8 @@ def _post_form(url: str, fields: dict) -> dict:
     return _read_json(req)
 
 
-def _get(path: str, params: dict) -> dict:
-    url = f"{CALENDAR_API}{path}?{urllib.parse.urlencode(params)}"
+def _get(path: str, params: dict, base: str = CALENDAR_API) -> dict:
+    url = f"{base}{path}?{urllib.parse.urlencode(params, doseq=True)}"
     req = urllib.request.Request(url, headers={
         "Authorization": f"Bearer {_access_token()}"})
     return _read_json(req)
@@ -378,6 +408,65 @@ def todays_events(now: Optional[datetime] = None) -> dict:
                 events.append(item)
     events.sort(key=_sort_key)
     return {"events": events, "calendars": len(calendars), "errors": errors}
+
+
+# ── email ───────────────────────────────────────────────────────────────────
+
+def _header(message: dict, name: str) -> str:
+    for h in (message.get("payload") or {}).get("headers") or []:
+        if isinstance(h, dict) and str(h.get("name", "")).lower() == name.lower():
+            return str(h.get("value") or "")
+    return ""
+
+
+def normalize_message(message: dict) -> Optional[dict]:
+    """One unread email as the page draws it: who, what, when. No body."""
+    if not isinstance(message, dict):
+        return None
+    msg_id = str(message.get("id") or "")
+    if not msg_id.isalnum():
+        return None
+    name, addr = parseaddr(_header(message, "From"))
+    try:
+        received = int(message.get("internalDate")) / 1000.0
+    except (TypeError, ValueError):
+        received = None
+    return {
+        "from": name or addr or "(unknown sender)",
+        "address": addr or None,
+        "subject": _header(message, "Subject") or "(no subject)",
+        "received": received,
+        "link": f"https://mail.google.com/mail/u/0/#inbox/{msg_id}",
+    }
+
+
+def unread_mail() -> dict:
+    """The inbox's unread count and its newest unread messages. Blocking.
+
+    Raises NotConnected / BriefingError like the calendar does.
+    """
+    inbox = _get("/users/me/labels/INBOX", {}, base=GMAIL_API)
+    unread = inbox.get("messagesUnread")
+    listing = _get("/users/me/messages", {
+        "labelIds": ["INBOX", "UNREAD"],
+        "maxResults": MAX_UNREAD_SHOWN,
+    }, base=GMAIL_API)
+    messages: list[dict] = []
+    for ref in listing.get("messages") or []:
+        if not isinstance(ref, dict) or not str(ref.get("id", "")).isalnum():
+            continue
+        try:
+            raw = _get(f"/users/me/messages/{ref['id']}", {
+                "format": "metadata",
+                "metadataHeaders": ["From", "Subject", "Date"],
+            }, base=GMAIL_API)
+        except BriefingError:
+            continue                      # deleted since the listing; skip it
+        item = normalize_message(raw)
+        if item is not None:
+            messages.append(item)
+    messages.sort(key=lambda m: m["received"] or 0, reverse=True)
+    return {"unread": unread if isinstance(unread, int) else None, "messages": messages}
 
 
 # ── weather ─────────────────────────────────────────────────────────────────

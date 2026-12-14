@@ -71,7 +71,8 @@ def test_consent_url_is_read_only_offline_and_pkce(mod):
     url = mod.begin_auth()
     assert url.startswith(mod.AUTH_ENDPOINT + "?")
     _, challenge, q = _state_and_challenge(url)
-    assert q["scope"] == "https://www.googleapis.com/auth/calendar.readonly"
+    assert q["scope"].split()[0] == "https://www.googleapis.com/auth/calendar.readonly"
+    assert all(s.endswith((".readonly", ".metadata")) for s in q["scope"].split())
     assert q["access_type"] == "offline" and q["prompt"] == "consent"
     assert q["code_challenge_method"] == "S256" and len(challenge) == 43
     assert q["redirect_uri"] == "http://localhost:5173/api/briefing/google/callback"
@@ -295,3 +296,85 @@ def test_disconnect_is_origin_gated_and_forgets(client, monkeypatch):
     assert server.briefing.status() == "connected"
     assert c.post("/api/briefing/google/disconnect", headers=ORIGIN).json() == {
         "status": "not_connected"}
+
+
+# ── email ───────────────────────────────────────────────────────────────────
+
+def test_consent_asks_for_mail_headers_only(mod):
+    _, _, q = _state_and_challenge(mod.begin_auth())
+    scopes = set(q["scope"].split())
+    assert scopes == {"https://www.googleapis.com/auth/calendar.readonly",
+                      "https://www.googleapis.com/auth/gmail.metadata"}
+
+
+def test_an_old_calendar_only_sign_in_needs_reconnect_for_mail(mod):
+    mod._save_refresh_token("rt", mod.CALENDAR_SCOPE)
+    assert mod.status() == "connected"
+    assert mod.mail_status() == "needs_reconnect"
+    mod._save_refresh_token("rt", mod.SCOPE)
+    assert mod.mail_status() == "connected"
+
+
+def test_the_granted_scope_is_what_google_said_not_what_we_asked(mod, google):
+    state, _, _ = _state_and_challenge(mod.begin_auth())
+    google.routes[mod.TOKEN_ENDPOINT] = {
+        "access_token": "at", "refresh_token": "rt", "scope": mod.CALENDAR_SCOPE}
+    mod.finish_auth(state, "c")
+    assert mod.status() == "connected"
+    assert mod.mail_status() == "needs_reconnect"
+
+
+def _msg(mid, sender, subject, ms):
+    return {"id": mid, "internalDate": str(ms), "payload": {"headers": [
+        {"name": "From", "value": sender}, {"name": "Subject", "value": subject}]}}
+
+
+def test_unread_mail_lists_newest_first_with_headers_only(mod, google):
+    mod._save_refresh_token("rt")
+    google.routes[mod.TOKEN_ENDPOINT] = {"access_token": "at", "expires_in": 3600}
+    google.routes[f"{mod.GMAIL_API}/users/me/labels/INBOX"] = {"messagesUnread": 42}
+    google.routes[f"{mod.GMAIL_API}/users/me/messages?"] = {"messages": [
+        {"id": "a1"}, {"id": "b2"}, {"id": "../evil"}]}
+    bodies = {
+        "a1": _msg("a1", "Ann <ann@example.com>", "Older", 1_000_000),
+        "b2": _msg("b2", "bob@example.com", "", 2_000_000),
+    }
+    google.routes[f"{mod.GMAIL_API}/users/me/messages/"] = (
+        lambda url, _b: bodies[url.split("/messages/")[1].split("?")[0]])
+
+    out = mod.unread_mail()
+    assert out["unread"] == 42
+    assert [(m["from"], m["subject"]) for m in out["messages"]] == [
+        ("bob@example.com", "(no subject)"), ("Ann", "Older")]
+    assert out["messages"][1]["link"] == "https://mail.google.com/mail/u/0/#inbox/a1"
+    listing = next(r[1] for r in google.requests if "/messages?" in r[1])
+    assert "labelIds=INBOX" in listing and "labelIds=UNREAD" in listing
+    fetched = [r[1] for r in google.requests if "/messages/" in r[1]]
+    assert len(fetched) == 2, "a non-alphanumeric id must never be fetched"
+    assert all("format=metadata" in u for u in fetched)
+
+
+def test_api_serves_mail_beside_calendar(client, monkeypatch):
+    c, server = client
+    server.briefing._save_refresh_token("rt", server.briefing.SCOPE)
+    monkeypatch.setattr(server.briefing, "todays_events",
+                        lambda: {"events": [], "calendars": 1, "errors": []})
+    monkeypatch.setattr(server.briefing, "unread_mail",
+                        lambda: {"unread": 3, "messages": []})
+    body = c.get("/api/briefing").json()
+    assert body["calendar"]["status"] == "connected"
+    assert body["mail"] == {"status": "connected", "errors": [], "unread": 3, "messages": []}
+
+
+def test_a_mail_failure_does_not_blank_the_calendar(client, monkeypatch):
+    c, server = client
+    server.briefing._save_refresh_token("rt", server.briefing.SCOPE)
+    monkeypatch.setattr(server.briefing, "todays_events",
+                        lambda: {"events": [], "calendars": 1, "errors": []})
+
+    def boom():
+        raise server.briefing.BriefingError("Google said Gmail API has not been used")
+    monkeypatch.setattr(server.briefing, "unread_mail", boom)
+    body = c.get("/api/briefing").json()
+    assert body["calendar"]["status"] == "connected"
+    assert body["mail"]["status"] == "error"

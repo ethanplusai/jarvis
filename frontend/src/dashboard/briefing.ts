@@ -1,6 +1,7 @@
 /**
- * The Briefing view: the day at a glance. Today's Google Calendar events, the
- * weather, and whether any Claude Code session is waiting on you.
+ * The Briefing view: the day at a glance. Today's Google Calendar events,
+ * unread email, the weather, and whether any Claude Code session is waiting
+ * on you.
  *
  * THREE SOURCES, EACH ALLOWED TO BE MISSING. `/api/briefing` carries the
  * weather and the calendar (which fail independently of each other), and the
@@ -15,13 +16,15 @@
  */
 import {
   getBriefing, listSessions, getStats, connectGoogleCalendar, disconnectGoogleCalendar,
-  type Briefing, type BriefingEvent, type RunStats, type SessionsSnapshot,
+  type Briefing, type BriefingEvent, type BriefingMessage, type RunStats, type SessionsSnapshot,
 } from "./api";
 import { el, panel, row, pill, readout, emptyState, button, stack, type Tone } from "./ui";
 
 /** How often an open Briefing tab re-reads everything. */
 const REFRESH_MS = 5 * 60_000;
 const HEX_COLOR = /^#[0-9a-f]{6}$/i;
+/** The only links an email row may open: Gmail's own message URLs. */
+const GMAIL_LINK = /^https:\/\/mail\.google\.com\/mail\/u\/0\/#inbox\/[A-Za-z0-9]+$/;
 
 let root: HTMLElement | null = null;
 let data: Briefing | null = null;
@@ -75,6 +78,12 @@ function headerPanel(now: Date): HTMLElement {
     parts.push(cal.events.length === 0
       ? "Nothing on your calendar today."
       : `${cal.events.length} on your calendar today, ${left} still to come.`);
+  }
+  const mail = data?.mail;
+  if (mail?.status === "connected" && mail.unread !== null) {
+    parts.push(mail.unread === 0
+      ? "Inbox zero."
+      : `${mail.unread} unread ${mail.unread === 1 ? "email" : "emails"}.`);
   }
   const waiting = sessions?.sessions.filter((s) => s.state === "needs_you").length ?? 0;
   if (sessions) {
@@ -183,9 +192,10 @@ function calendarPanel(now: Date): HTMLElement {
     const box = stack(true);
     box.append(
       el("div", "briefing-note",
-        "Connect your Google account so this page can read today's events. Read-only: "
-        + "the page can see your calendar but never change it."),
-      connectButton("Connect Google Calendar"),
+        "Connect your Google account so this page can read today's events and your "
+        + "unread email. Read-only: it sees your calendar, and the sender and subject of "
+        + "emails (never their contents), and can never change either."),
+      connectButton("Connect Google"),
     );
     p.body.append(box);
     return p.root;
@@ -212,6 +222,72 @@ function calendarPanel(now: Date): HTMLElement {
     void disconnectGoogleCalendar().then(() => refreshBriefing());
   }, { quiet: true }));
   p.body.append(foot);
+  return p.root;
+}
+
+/** "4:20pm" today, "Thu" this week, "12 Dec" before that. */
+function fmtReceived(epochSec: number | null, now: Date): string {
+  if (epochSec === null) return "";
+  const d = new Date(epochSec * 1000);
+  if (d.toDateString() === now.toDateString()) return fmtTime(d);
+  if (now.getTime() - d.getTime() < 6 * 86_400_000) {
+    return d.toLocaleDateString([], { weekday: "short" });
+  }
+  return d.toLocaleDateString([], { day: "numeric", month: "short" });
+}
+
+function messageRow(m: BriefingMessage, now: Date): HTMLElement {
+  const link = GMAIL_LINK.test(m.link) ? m.link : null;
+  const r = row(link ? {
+    onOpen: () => { window.open(link, "_blank", "noopener"); },
+    label: `Open email from ${m.from} in Gmail`,
+  } : {});
+  r.setTitle(m.from);
+  r.setSub(m.subject);
+  r.addMeta(fmtReceived(m.received, now));
+  return r.root;
+}
+
+function mailPanel(now: Date): HTMLElement {
+  const mail = data?.mail;
+  const p = panel("Email");
+  if (!mail) {
+    p.body.append(emptyState("Loading…", true));
+    return p.root;
+  }
+  if (mail.status === "not_configured" || mail.status === "not_connected") {
+    // The calendar panel carries the setup words and the Connect button;
+    // one Google sign-in covers both.
+    p.body.append(emptyState("Connect Google (in the calendar panel) to see unread email here.", true));
+    return p.root;
+  }
+  if (mail.status === "needs_reconnect") {
+    const box = stack(true);
+    box.append(
+      el("div", "briefing-note",
+        "Your Google sign-in predates email on this page. Reconnect once to add "
+        + "read-only access to senders and subjects (never message bodies)."),
+      connectButton("Reconnect Google"),
+    );
+    p.body.append(box);
+    return p.root;
+  }
+  if (mail.status === "error") {
+    p.body.append(emptyState(mail.errors[0] ?? "Gmail did not answer.", true));
+    return p.root;
+  }
+  if (mail.unread !== null) p.setMeta(`${mail.unread} unread`);
+  if (mail.messages.length === 0) {
+    p.body.append(emptyState("No unread email in your inbox.", true));
+  } else {
+    const list = stack(true);
+    for (const m of mail.messages) list.append(messageRow(m, now));
+    p.body.append(list);
+    if (mail.unread !== null && mail.unread > mail.messages.length) {
+      p.body.append(el("div", "briefing-note",
+        `Showing the newest ${mail.messages.length}.`));
+    }
+  }
   return p.root;
 }
 
@@ -253,7 +329,7 @@ function render(): void {
   const now = new Date();
   const cols = el("div", "briefing-cols");
   const left = stack();
-  left.append(calendarPanel(now));
+  left.append(calendarPanel(now), mailPanel(now));
   const right = stack();
   right.append(weatherPanel(), claudePanel());
   cols.append(left, right);

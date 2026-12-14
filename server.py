@@ -1987,19 +1987,35 @@ def _briefing_calendar() -> dict:
     return {"status": "connected", **found}
 
 
+def _briefing_mail() -> dict:
+    state = briefing.mail_status()
+    if state != "connected":
+        return {"status": state, "unread": None, "messages": [], "errors": []}
+    try:
+        found = briefing.unread_mail()
+    except briefing.NotConnected:
+        return {"status": "not_connected", "unread": None, "messages": [], "errors": []}
+    except briefing.BriefingError as e:
+        return {"status": "error", "unread": None, "messages": [], "errors": [str(e)]}
+    return {"status": "connected", "errors": [], **found}
+
+
 @app.get("/api/briefing")
 async def api_briefing():
-    """Today's events from every visible Google calendar, and the weather.
+    """Today's events from every visible Google calendar, unread email, and
+    the weather.
 
     The two halves fail independently: no weather is `weather: null`, and a
     calendar problem is a `status` plus words in `errors`, never a 500 that
     would blank the half that worked.
     """
-    weather, calendar = await asyncio.gather(
+    weather, calendar, mail = await asyncio.gather(
         asyncio.to_thread(_briefing_weather),
         asyncio.to_thread(_briefing_calendar),
+        asyncio.to_thread(_briefing_mail),
     )
-    return {"generated_at": time.time(), "weather": weather, "calendar": calendar}
+    return {"generated_at": time.time(), "weather": weather,
+            "calendar": calendar, "mail": mail}
 
 
 @app.post("/api/briefing/google/connect")

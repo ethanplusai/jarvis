@@ -630,6 +630,19 @@ export interface BriefingEvent {
 
 export type CalendarStatus = "not_configured" | "not_connected" | "connected" | "error";
 
+export interface BriefingMessage {
+  from: string;
+  address: string | null;
+  subject: string;
+  /** Epoch seconds, as Gmail received it. */
+  received: number | null;
+  link: string;
+}
+
+/** `needs_reconnect`: signed in before email joined the page, so the stored
+ * Google grant has no Gmail scope yet. */
+export type MailStatus = CalendarStatus | "needs_reconnect";
+
 export interface Briefing {
   generated_at: number;
   weather: BriefingWeather | null;
@@ -637,6 +650,12 @@ export interface Briefing {
     status: CalendarStatus;
     events: BriefingEvent[];
     calendars?: number;
+    errors: string[];
+  };
+  mail: {
+    status: MailStatus;
+    unread: number | null;
+    messages: BriefingMessage[];
     errors: string[];
   };
 }

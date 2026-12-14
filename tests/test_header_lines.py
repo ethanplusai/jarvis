@@ -425,6 +425,14 @@ EXEMPT = {
         "It goes into the `errors` list of /api/briefing, read only by the "
         "dashboard, which renders it with textContent; the brain never sees "
         "it. Covered by tests/test_briefing.py"),
+    "briefing.normalize_message": (
+        "an email's `From` and `Subject` headers, written by whoever sent it. "
+        "They go only into /api/briefing for the dashboard, which draws them "
+        "with textContent; the brain never sees them. Covered by "
+        "tests/test_briefing.py"),
+    "briefing.unread_mail": (
+        "the same headers via `normalize_message`, returned only to the "
+        "dashboard's Briefing tab. Covered by tests/test_briefing.py"),
     "server.tool_read_page": (
         "`page.title` is a WEB PAGE's title, not a session's, and it goes "
         "inside the block with the rest of the page: `body = f\"Title: "
