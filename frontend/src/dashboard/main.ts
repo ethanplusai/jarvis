@@ -17,6 +17,7 @@ import { initMemory, refreshMemory } from "./memory";
 import { initProjects, refreshProjects } from "./projects";
 import { initSpecs, refreshSpecs } from "./specs";
 import { initUsage, refreshUsageView } from "./usage";
+import { initBriefing, refreshBriefing } from "./briefing";
 import {
   el, row, readout, bar, pill, setTone, statusDot, statusPill, stateStyle,
   emptyState, flash,
@@ -463,6 +464,7 @@ function setupTabs(): void {
     projects: document.getElementById("projects-view"),
     specs: document.getElementById("specs-view"),
     usage: document.getElementById("usage-view"),
+    briefing: document.getElementById("briefing-view"),
   };
   for (const tab of tabs) {
     tab.addEventListener("click", () => {
@@ -489,7 +491,14 @@ function setupTabs(): void {
       // sitting open and the wrong one for a tab just opened — the numbers
       // would be up to a minute stale at the moment they are looked at.
       if (view === "usage") void refreshUsageView();
+      // The briefing's calendar half comes from Google, not a socket.
+      if (view === "briefing") void refreshBriefing();
     });
+  }
+  // /dashboard#briefing opens straight onto the Briefing tab: it is where the
+  // Google sign-in sends the browser back to, and a useful bookmark.
+  if (window.location.hash === "#briefing") {
+    document.getElementById("tab-briefing")?.click();
   }
 }
 
@@ -513,6 +522,8 @@ document.addEventListener("DOMContentLoaded", () => {
   // brain takes a turn, and the transcripts are written by other processes
   // entirely. It loads up front and polls.
   initUsage();
+  // The briefing reads Google Calendar and the weather on open and on a slow poll.
+  initBriefing();
 
   connectLive({
     onReconcile: () => void reconcile(),

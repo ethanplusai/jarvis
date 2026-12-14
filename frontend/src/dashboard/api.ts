@@ -602,3 +602,79 @@ export interface UsageSessions {
 export async function getUsageSessions(): Promise<UsageSessions> {
   return get<UsageSessions>("/api/usage/sessions");
 }
+
+// ── Briefing ────────────────────────────────────────────────────────────────
+
+export interface BriefingWeather {
+  location: string;
+  unit: string;
+  now: number;
+  condition: string;
+  high: number | null;
+  low: number | null;
+  rain_chance: number | null;
+  day_condition: string;
+}
+
+export interface BriefingEvent {
+  title: string;
+  /** ISO date ("2026-12-11") when all_day, else an ISO date-time. */
+  start: string;
+  end: string | null;
+  all_day: boolean;
+  location: string | null;
+  calendar: string;
+  color: string | null;
+  link: string | null;
+}
+
+export type CalendarStatus = "not_configured" | "not_connected" | "connected" | "error";
+
+export interface BriefingMessage {
+  from: string;
+  address: string | null;
+  subject: string;
+  /** Epoch seconds, as Gmail received it. */
+  received: number | null;
+  link: string;
+}
+
+/** `needs_reconnect`: signed in before email joined the page, so the stored
+ * Google grant has no Gmail scope yet. */
+export type MailStatus = CalendarStatus | "needs_reconnect";
+
+export interface Briefing {
+  generated_at: number;
+  weather: BriefingWeather | null;
+  calendar: {
+    status: CalendarStatus;
+    events: BriefingEvent[];
+    calendars?: number;
+    errors: string[];
+  };
+  mail: {
+    status: MailStatus;
+    unread: number | null;
+    messages: BriefingMessage[];
+    errors: string[];
+  };
+}
+
+export async function getBriefing(): Promise<Briefing> {
+  return get<Briefing>("/api/briefing");
+}
+
+/** Starts the Google sign-in. Resolves to the consent URL, or throws with
+ * the server's reason (e.g. the client ID/secret are not in .env yet). */
+export async function connectGoogleCalendar(): Promise<string> {
+  const res = await fetch("/api/briefing/google/connect", { method: "POST" });
+  const body = (await res.json().catch(() => ({}))) as { auth_url?: string; error?: string };
+  if (!res.ok || !body.auth_url) {
+    throw new Error(body.error ?? `could not start the sign-in (${res.status})`);
+  }
+  return body.auth_url;
+}
+
+export async function disconnectGoogleCalendar(): Promise<void> {
+  await fetch("/api/briefing/google/disconnect", { method: "POST" });
+}

@@ -65,6 +65,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 import actions
+import briefing
 import builds
 from work_mode import is_casual_question
 import preflight
@@ -1957,6 +1958,107 @@ async def api_usage_sessions():
             "measured": False, "sessions": [], "daily": [],
             "error": f"could not read the transcripts: {e}",
         })
+
+
+# ---------------------------------------------------------------------------
+# Briefing — today's calendar and weather for the dashboard's Briefing tab
+# ---------------------------------------------------------------------------
+# The calendar half has its own read-only Google sign-in; briefing.py says
+# why the brain's Calendar MCP connection cannot be borrowed for it.
+
+
+def _briefing_weather() -> Optional[dict]:
+    location = _get_weather_location()
+    if not location:
+        return None
+    return briefing.day_weather(location, os.getenv("WEATHER_UNIT", "fahrenheit").strip().lower())
+
+
+def _briefing_calendar() -> dict:
+    state = briefing.status()
+    if state != "connected":
+        return {"status": state, "events": [], "errors": []}
+    try:
+        found = briefing.todays_events()
+    except briefing.NotConnected:
+        return {"status": "not_connected", "events": [], "errors": []}
+    except briefing.BriefingError as e:
+        return {"status": "error", "events": [], "errors": [str(e)]}
+    return {"status": "connected", **found}
+
+
+def _briefing_mail() -> dict:
+    state = briefing.mail_status()
+    if state != "connected":
+        return {"status": state, "unread": None, "messages": [], "errors": []}
+    try:
+        found = briefing.unread_mail()
+    except briefing.NotConnected:
+        return {"status": "not_connected", "unread": None, "messages": [], "errors": []}
+    except briefing.BriefingError as e:
+        return {"status": "error", "unread": None, "messages": [], "errors": [str(e)]}
+    return {"status": "connected", "errors": [], **found}
+
+
+@app.get("/api/briefing")
+async def api_briefing():
+    """Today's events from every visible Google calendar, unread email, and
+    the weather.
+
+    The two halves fail independently: no weather is `weather: null`, and a
+    calendar problem is a `status` plus words in `errors`, never a 500 that
+    would blank the half that worked.
+    """
+    weather, calendar, mail = await asyncio.gather(
+        asyncio.to_thread(_briefing_weather),
+        asyncio.to_thread(_briefing_calendar),
+        asyncio.to_thread(_briefing_mail),
+    )
+    return {"generated_at": time.time(), "weather": weather,
+            "calendar": calendar, "mail": mail}
+
+
+@app.post("/api/briefing/google/connect")
+async def api_briefing_google_connect():
+    """Start the read-only Google sign-in; the page sends the browser to `auth_url`.
+
+    A POST on purpose: web_auth gates it on Origin, so only JARVIS's own page
+    can mint the one-use `state` the callback will insist on.
+    """
+    try:
+        return {"auth_url": briefing.begin_auth()}
+    except briefing.NotConfigured:
+        return JSONResponse(status_code=409, content={
+            "error": "Add GOOGLE_CALENDAR_CLIENT_ID and GOOGLE_CALENDAR_CLIENT_SECRET "
+                     "to .env and restart JARVIS first."})
+
+
+@app.get("/api/briefing/google/callback")
+async def api_briefing_google_callback(state: str = "", code: str = "", error: str = ""):
+    """Where Google sends the browser back. Finishes the sign-in, then returns
+    the user to the Briefing tab. Plain text on failure, never HTML: the
+    reason can contain Google's own words."""
+    from fastapi.responses import PlainTextResponse, RedirectResponse
+    if error:
+        briefing._take_state(state)              # burn it either way
+        return PlainTextResponse(status_code=400, content=(
+            f"Google Calendar was not connected: {error[:200]}. "
+            f"Close this tab and try again from the Briefing tab."))
+    try:
+        await asyncio.to_thread(briefing.finish_auth, state, code)
+    except briefing.NotConfigured:
+        return PlainTextResponse(status_code=409, content=(
+            "Google Calendar is not configured on this JARVIS (no client ID / secret)."))
+    except briefing.BriefingError as e:
+        return PlainTextResponse(status_code=400, content=(
+            f"Google Calendar was not connected. {e}"))
+    return RedirectResponse(url="/dashboard#briefing", status_code=303)
+
+
+@app.post("/api/briefing/google/disconnect")
+async def api_briefing_google_disconnect():
+    await asyncio.to_thread(briefing.disconnect)
+    return {"status": briefing.status()}
 
 
 # ---------------------------------------------------------------------------

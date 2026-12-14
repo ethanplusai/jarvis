@@ -414,6 +414,25 @@ EXEMPT = {
     # are not sessions at all. That is deliberate — a page's `<title>` and a
     # window's are foreign text in exactly the same way — and each one still
     # has to say where it puts the value.
+    "briefing._read_json": (
+        "the `message`/`status` it reads are Google's own error fields, put "
+        "into a BriefingError that reaches only the dashboard's Briefing tab "
+        "(as JSON, drawn with textContent) or the sign-in callback's "
+        "text/plain body. Nothing in briefing.py is spoken or handed to the "
+        "brain. Covered by tests/test_briefing.py"),
+    "briefing.todays_events": (
+        "`summary` here is a CALENDAR's name, written by whoever shared it. "
+        "It goes into the `errors` list of /api/briefing, read only by the "
+        "dashboard, which renders it with textContent; the brain never sees "
+        "it. Covered by tests/test_briefing.py"),
+    "briefing.normalize_message": (
+        "an email's `From` and `Subject` headers, written by whoever sent it. "
+        "They go only into /api/briefing for the dashboard, which draws them "
+        "with textContent; the brain never sees them. Covered by "
+        "tests/test_briefing.py"),
+    "briefing.unread_mail": (
+        "the same headers via `normalize_message`, returned only to the "
+        "dashboard's Briefing tab. Covered by tests/test_briefing.py"),
     "server.tool_read_page": (
         "`page.title` is a WEB PAGE's title, not a session's, and it goes "
         "inside the block with the rest of the page: `body = f\"Title: "
