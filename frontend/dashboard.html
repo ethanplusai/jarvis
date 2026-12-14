@@ -22,6 +22,8 @@
       </div>
 
       <nav id="view-tabs" class="tabs shell-tabs" role="tablist">
+        <button id="tab-briefing" class="tab" data-view="briefing"
+                role="tab" aria-selected="false">Briefing</button>
         <button id="tab-runs" class="tab active" data-view="runs"
                 role="tab" aria-selected="true">Runs</button>
         <button id="tab-sessions" class="tab" data-view="sessions"
@@ -224,6 +226,11 @@
            built in usage.ts: three independent sources feed this view and
            each has to be able to say, on its own, that it knows nothing. -->
       <div id="usage-view" class="view" hidden></div>
+
+      <!-- ── BRIEFING ────────────────────────────────────────────────────── —
+           The day at a glance: today's Google Calendar, the weather, and any
+           Claude session waiting on you. Built in briefing.ts. -->
+      <div id="briefing-view" class="view" hidden></div>
     </main>
 
     <aside id="detail" class="pane brackets" hidden></aside>

@@ -610,3 +610,54 @@
    one-line brief — not a name in a scannable list, so it wraps instead of
    ellipsing. At 380px "Sweep the theme files for r…" tells you nothing. */
 .sd .row-title { white-space: normal; overflow: visible; overflow-wrap: anywhere; }
+
+/* ── Briefing ─────────────────────────────────────────────────────────────
+   The day at a glance. Layout only; colour comes from tones, except each
+   event's calendar swatch, which is the calendar's own colour. */
+.briefing-line {
+  max-width: 78ch;
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  color: var(--text);
+}
+.briefing-note {
+  max-width: 78ch;
+  font-size: var(--fs-base);
+  line-height: var(--lh-body);
+  color: var(--text-dim);
+}
+.briefing-note.tone-warn { color: var(--tone); }
+.briefing-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  margin-top: var(--sp-3);
+}
+.briefing-updated {
+  font-size: var(--fs-sm);
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+}
+.briefing-cols {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: var(--sp-5);
+  align-items: start;
+}
+@media (max-width: 900px) {
+  .briefing-cols { grid-template-columns: minmax(0, 1fr); }
+}
+.briefing-weather {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  gap: var(--sp-4);
+  margin-bottom: var(--sp-3);
+}
+.briefing-swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--accent);
+}
