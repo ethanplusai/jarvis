@@ -23,6 +23,12 @@
           <circle cx="12" cy="12" r="1"/><circle cx="12" cy="5" r="1"/><circle cx="12" cy="19" r="1"/>
         </svg>
       </button>
+      <button id="btn-working-view" title="Working View" aria-pressed="false">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+          <rect x="3" y="4" width="18" height="16" rx="2"/>
+          <path d="M7 9h10M7 13h6M7 17h8"/>
+        </svg>
+      </button>
     </div>
 
     <!-- Dropdown menu -->
@@ -33,6 +39,26 @@
     </div>
 
     <div id="status-text"></div>
+    <section id="working-view" hidden aria-live="polite">
+      <div class="working-view-header">
+        <div>
+          <div class="working-view-eyebrow">JARVIS ACTIVITY</div>
+          <h2 id="working-view-title">Working</h2>
+        </div>
+        <div id="working-elapsed">00:00</div>
+      </div>
+      <div class="working-request">
+        <span>REQUEST</span>
+        <p id="working-request-text">Waiting for a request</p>
+      </div>
+      <div class="working-phases">
+        <div class="working-phase" data-phase="received"><i></i><span>Received</span></div>
+        <div class="working-phase" data-phase="reasoning"><i></i><span>Reasoning</span></div>
+        <div class="working-phase" data-phase="acting"><i></i><span>Acting</span></div>
+        <div class="working-phase" data-phase="responding"><i></i><span>Responding</span></div>
+      </div>
+      <div id="working-detail">JARVIS is processing the request.</div>
+    </section>
     <div id="jarvis-label">JARVIS</div>
     <div id="error-text"></div>
     <script type="module" src="/src/main.ts"></script>

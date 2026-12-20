@@ -441,6 +441,35 @@ TOOL_SPECS = [
         "inputSchema": {"type": "object", "properties": {}},
     },
     {
+        "name": "stock_quote",
+        "description": (
+            "Live prices for stocks, market indexes, crypto and commodities, to "
+            "say out loud: the price, today's move in dollars and per cent, and "
+            "whether the market is open. Give tickers (AAPL) or plain names "
+            "('Apple', 'the Dow', 'bitcoin'); leave symbols empty for the whole "
+            "market (S&P 500, Dow, Nasdaq). THE way to answer how a stock or the "
+            "market is doing — not read_page. Report the numbers; never advise "
+            "buying or selling."),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "symbols": {"type": "array", "items": {"type": "string"},
+                            "description": ("Up to 8 tickers or names. Empty "
+                                            "for the overall market.")},
+            },
+        },
+    },
+    {
+        "name": "morning_briefing",
+        "description": (
+            "The user's daily briefing in one call: today's date and time, the "
+            "local weather, how the market is doing and their watchlist. THE "
+            "way to answer 'good morning', 'brief me', 'what's my day look "
+            "like' or 'catch me up'. Say it as a short spoken briefing; anything "
+            "it reports as missing, say is missing."),
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
         "name": "connections",
         "description": (
             "The services the user has connected you to, from what is actually "

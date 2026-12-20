@@ -174,7 +174,7 @@ JARVIS builds**. It is only this repository's own copies that are gone.
   database, memory Markdown, usage.json, the tool token. Defaults to `data/`
   (`data_paths.py`). Set it to run an isolated instance without touching live
   data — the test suite gives every test a fresh one this way.
-- `JARVIS_SKIP_PERMISSIONS` (optional) — Defaults to true; passes
+- `JARVIS_SKIP_PERMISSIONS` (optional) — Defaults to false; explicit opt-in passes
   `--dangerously-skip-permissions` to spawned runs, which have no TTY to
   answer a permission prompt
 - `WEATHER_LOCATION_LABEL` / `WEATHER_LATITUDE` / `WEATHER_LONGITUDE` /

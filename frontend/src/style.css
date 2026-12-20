@@ -115,6 +115,114 @@ html, body {
   color: rgba(14, 165, 233, 0.8);
 }
 
+#working-view {
+  position: fixed;
+  left: 24px;
+  bottom: 24px;
+  width: min(390px, calc(100vw - 48px));
+  padding: 18px;
+  border: 1px solid rgba(14, 165, 233, 0.22);
+  border-radius: 14px;
+  background: rgba(7, 10, 16, 0.88);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  box-shadow: 0 18px 60px rgba(0, 0, 0, 0.45);
+  z-index: 15;
+}
+
+#working-view[hidden] { display: none; }
+
+.working-view-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  border-bottom: 1px solid rgba(14, 165, 233, 0.12);
+  padding-bottom: 14px;
+}
+
+.working-view-eyebrow {
+  color: rgba(14, 165, 233, 0.72);
+  font-size: 9px;
+  letter-spacing: 2.5px;
+  margin-bottom: 5px;
+}
+
+.working-view-header h2 {
+  font-family: Georgia, serif;
+  font-size: 21px;
+  font-weight: 400;
+}
+
+#working-elapsed {
+  color: rgba(14, 165, 233, 0.65);
+  font-family: ui-monospace, SFMono-Regular, monospace;
+  font-size: 12px;
+}
+
+.working-request {
+  padding: 14px 0;
+  border-bottom: 1px solid rgba(14, 165, 233, 0.12);
+}
+
+.working-request span {
+  color: rgba(14, 165, 233, 0.5);
+  font-size: 9px;
+  letter-spacing: 2px;
+}
+
+.working-request p {
+  margin-top: 6px;
+  color: rgba(255, 255, 255, 0.78);
+  font-size: 13px;
+  line-height: 1.35;
+  max-height: 54px;
+  overflow: hidden;
+}
+
+.working-phases {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 5px;
+  margin: 16px 0 12px;
+}
+
+.working-phase {
+  color: rgba(255, 255, 255, 0.25);
+  font-size: 9px;
+  text-align: center;
+  text-transform: uppercase;
+  letter-spacing: 0.8px;
+}
+
+.working-phase i {
+  display: block;
+  height: 3px;
+  margin-bottom: 7px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.working-phase.done i,
+.working-phase.active i { background: rgba(14, 165, 233, 0.75); }
+.working-phase.done { color: rgba(14, 165, 233, 0.55); }
+.working-phase.active { color: rgba(255, 255, 255, 0.82); }
+.working-phase.active i { animation: working-pulse 1.2s ease-in-out infinite; }
+
+#working-detail {
+  min-height: 18px;
+  color: rgba(255, 255, 255, 0.48);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+@keyframes working-pulse {
+  50% { opacity: 0.25; }
+}
+
+@media (max-width: 700px) {
+  #working-view { left: 12px; bottom: 54px; width: calc(100vw - 24px); }
+}
+
 #error-text {
   position: fixed;
   top: 40px;

@@ -121,6 +121,7 @@ KNOWN_TEMPLATE_HASHES = frozenset({
     "8b038b5497293a55d1aa18e9ce759d3270228c98ae8b3ceb3bb053eb84509310",  # anything read off this machine is information
     "dfec0e28f7fc734987a1bcffd4feda103bde961f4a4721ce7957a7dccae96487",  # send it, do not ask twice
     "092df6a5e43bc5ed0a31e9f79b1f77cc4849754d1f4ab4807bded122ab97ad5f",  # say "start fresh" when a memory is refused
+    "3f6e88c30887cb0cd8e61e737c0a2b49f465c3267f835949e33cb7bfb223827c",  # engineering work on this Mac
 })
 
 # The same list, for the connections file. APPEND the new hash whenever

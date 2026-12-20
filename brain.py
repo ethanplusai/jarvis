@@ -64,6 +64,8 @@ ALLOWED_TOOLS = [
     "mcp__jarvis__look_at_screen",
     "mcp__jarvis__github_repo",
     "mcp__jarvis__usage_status",
+    "mcp__jarvis__stock_quote",
+    "mcp__jarvis__morning_briefing",
     "mcp__jarvis__connections",
     "mcp__jarvis__enable_session_inbox",
     "mcp__jarvis__repo_overview",
@@ -289,6 +291,7 @@ class BrainConfig:
     home: Path
     model: str = "sonnet"
     effort: str = "low"
+    skip_permissions: bool = False
     claude_path: Optional[str] = None
     turn_timeout: float = 90.0
     warmup_timeout: float = 45.0
@@ -319,6 +322,8 @@ class BrainConfig:
             turn_timeout=float(os.getenv("JARVIS_BRAIN_TURN_TIMEOUT", "90")),
             context_budget=int(os.getenv("JARVIS_BRAIN_CONTEXT_BUDGET", "120000")),
             user_name=os.getenv("USER_NAME", ""),
+            skip_permissions=os.getenv("JARVIS_SKIP_PERMISSIONS", "false").lower()
+            not in ("0", "false", "no"),
         )
 
 
@@ -754,9 +759,20 @@ class Brain:
             "--setting-sources", "project", "--strict-mcp-config",
             "--tools", ",".join(granted_tools(c.connections)),
             "--settings", json.dumps({"crossSessionInbound": "accept"}),
-            "--dangerously-skip-permissions",
-            "--append-system-prompt", self.launch_prompt(),
         ]
+        if c.skip_permissions:
+            cmd.append("--dangerously-skip-permissions")
+        else:
+            # The brain is a background `claude -p`: nobody is at a terminal to
+            # answer a permission prompt, so an unapproved tool call simply
+            # hangs until the turn times out (seen live: stock_quote,
+            # what_is_on_screen and list_sessions all "blocked pending
+            # permission", the brain rotating every ~30s). Pre-approve exactly
+            # the tools it is granted above — nothing more — instead of
+            # skipping permissions wholesale. The server still gates every
+            # acting tool on its own (ACTING_TOOLS, the untrusted-turn checks).
+            cmd += ["--allowedTools", ",".join(granted_tools(c.connections))]
+        cmd += ["--append-system-prompt", self.launch_prompt()]
         if c.mcp_config:
             cmd += ["--mcp-config", str(c.mcp_config)]
         if c.disallowed_tools:

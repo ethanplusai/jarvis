@@ -376,13 +376,14 @@ you next speak. It means you have to ask again, in your own words, on a turn
 that opened clean. That is the strongest guarantee this design can actually
 keep, not a claim that the suggestion is gone.
 
-**Every spawned run has full privileges.** `JARVIS_SKIP_PERMISSIONS`
-defaults on, so every run passes `--dangerously-skip-permissions`
-(`run_executor.py`) — there is no TTY to answer a permission prompt, so
-without it a run hangs forever instead of doing its job. A run is therefore
-a full-privilege process on your machine, in whatever directory you pointed
-it at, scrubbed only of `ANTHROPIC_*`/`CLAUDE_CODE_*` environment variables
-(`claude_env.py`), not of filesystem access. It can write anything you could
+**Permission bypass is opt-in, not the default.** `JARVIS_SKIP_PERMISSIONS`
+defaults off, so spawned runs do not pass `--dangerously-skip-permissions`
+unless you explicitly enable it (`run_executor.py`). An unattended run can
+therefore require permission interaction and may not complete without a TTY.
+If explicitly enabled, a run is a full-privilege process on your machine, in
+whatever directory you pointed it at, scrubbed only of
+`ANTHROPIC_*`/`CLAUDE_CODE_*` environment variables (`claude_env.py`), not of
+filesystem access. It can write anything you could
 write by hand, including the Claude Code session roster and transcripts that
 JARVIS himself later reads back as another session's words.
 

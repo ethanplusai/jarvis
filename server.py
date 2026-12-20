@@ -99,7 +99,7 @@ FISH_API_KEY = os.getenv("FISH_API_KEY", "")
 FISH_VOICE_ID = os.getenv("FISH_VOICE_ID", "612b878b113047d9a770c069c8b4fdfe")  # JARVIS (MCU)
 FISH_API_URL = "https://api.fish.audio/v1/tts"
 USER_NAME = os.getenv("USER_NAME", "sir")
-_SKIP_PERMISSIONS = os.getenv("JARVIS_SKIP_PERMISSIONS", "true").lower() not in ("0", "false", "no")
+_SKIP_PERMISSIONS = os.getenv("JARVIS_SKIP_PERMISSIONS", "false").lower() not in ("0", "false", "no")
 
 DESKTOP_PATH = Path.home() / "Desktop"
 
@@ -336,6 +336,15 @@ STT_CORRECTIONS = {
     r"\bquad\b": "Claude",
     r"\btravis\b": "JARVIS",
     r"\bjarves\b": "JARVIS",
+    # More of how Chrome's recogniser has spelled his name, so the wake word
+    # still catches it.
+    r"\bjervis\b": "JARVIS",
+    r"\bjarvas\b": "JARVIS",
+    r"\bjarvi\b": "JARVIS",
+    r"\bjarvez\b": "JARVIS",
+    r"\bmarvis\b": "JARVIS",
+    r"\bgarvis\b": "JARVIS",
+    r"\bhey (marie|mary|jarv|java)\b": "hey JARVIS",
 }
 
 
@@ -2468,6 +2477,9 @@ TAINTING_TOOLS = {
     "read_page": "a web page",
     "look_at_page": "a web page",
     "github_repo": "a GitHub repository",
+    # Company names and figures from a third-party market-data service.
+    "stock_quote": "market data from the web",
+    "morning_briefing": "market data from the web",
     # The user's own desk. His words, a website's, another session's — the
     # code already called this "a genuine injection surface" and then did not
     # gate it.
@@ -6232,6 +6244,224 @@ def tool_usage_status(args: dict) -> str:
 
 
 TOOL_HANDLERS["usage_status"] = tool_usage_status
+
+
+# ---------------------------------------------------------------------------
+# Stock quotes, out loud
+# ---------------------------------------------------------------------------
+#
+# "Pull up the stock market" used to mean read_page on a finance site: slow,
+# and the big sites often answer a headless browser with a consent wall. This
+# asks Yahoo Finance's public chart endpoint for the numbers directly (no key,
+# no new dependency — httpx is already here), so the answer is a second away.
+#
+# Same rule as usage: never make a number up. A symbol that does not come back
+# is SAID to have not come back, and nothing here is advice.
+
+STOCK_ALIASES = {
+    "the market": None, "market": None, "the stock market": None,
+    "stock market": None, "stocks": None,
+    "dow": "^DJI", "the dow": "^DJI", "dow jones": "^DJI",
+    "s&p": "^GSPC", "s&p 500": "^GSPC", "s and p": "^GSPC",
+    "s and p 500": "^GSPC", "sp500": "^GSPC", "spx": "^GSPC",
+    "nasdaq": "^IXIC", "the nasdaq": "^IXIC", "russell": "^RUT",
+    "russell 2000": "^RUT", "vix": "^VIX",
+    "bitcoin": "BTC-USD", "btc": "BTC-USD", "ethereum": "ETH-USD",
+    "gold": "GC=F", "silver": "SI=F", "oil": "CL=F", "crude": "CL=F",
+    "crude oil": "CL=F", "natural gas": "NG=F", "lumber": "LBS=F",
+}
+STOCK_MARKET_DEFAULT = ["^GSPC", "^DJI", "^IXIC"]
+STOCK_INDEX_NAMES = {"^GSPC": "S&P 500", "^DJI": "Dow Jones", "^IXIC": "Nasdaq",
+                     "^RUT": "Russell 2000", "^VIX": "VIX"}
+_STOCK_MAX = 8
+_STOCK_CHART_URL = "https://query1.finance.yahoo.com/v8/finance/chart/{}"
+_STOCK_SEARCH_URL = "https://query1.finance.yahoo.com/v1/finance/search"
+_STOCK_HEADERS = {
+    "User-Agent": ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+                   "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36"),
+    "Accept": "application/json",
+}
+_TICKER_RE = re.compile(r"[\^A-Za-z0-9][A-Za-z0-9.\-=]{0,11}")
+
+
+async def _stock_get(client, url: str, params: dict) -> Optional[dict]:
+    """One GET, JSON or None. Any failure is 'no answer', never an exception."""
+    try:
+        r = await client.get(url, params=params, headers=_STOCK_HEADERS)
+        if r.status_code != 200:
+            return None
+        return r.json()
+    except Exception as e:
+        log.debug(f"stock fetch failed for {url}: {e}")
+        return None
+
+
+async def _stock_search(client, name: str) -> Optional[str]:
+    """A plain name ('Home Depot') to its ticker, or None."""
+    data = await _stock_get(client, _STOCK_SEARCH_URL,
+                            {"q": name, "quotesCount": 5, "newsCount": 0})
+    for q in (data or {}).get("quotes") or []:
+        if q.get("symbol") and q.get("quoteType") in (
+                "EQUITY", "ETF", "INDEX", "CRYPTOCURRENCY", "MUTUALFUND", "FUTURE"):
+            return str(q["symbol"])
+    return None
+
+
+async def _stock_meta(client, symbol: str) -> Optional[dict]:
+    data = await _stock_get(client, _STOCK_CHART_URL.format(symbol),
+                            {"range": "1d", "interval": "1d"})
+    try:
+        meta = data["chart"]["result"][0]["meta"]
+    except (TypeError, KeyError, IndexError):
+        return None
+    return meta if meta.get("regularMarketPrice") is not None else None
+
+
+def _stock_money(v: float, currency: str, index: bool) -> str:
+    if index:
+        return f"{v:,.2f}"
+    if currency == "USD":
+        return f"${v:,.2f}"
+    return f"{v:,.2f} {currency}"
+
+
+def _stock_line(asked: str, meta: dict, now: Optional[float] = None) -> str:
+    """One spoken-ready line: name, price, today's move, open or closed."""
+    sym = str(meta.get("symbol") or asked)
+    index = sym.startswith("^")
+    name = (STOCK_INDEX_NAMES.get(sym) or meta.get("shortName")
+            or meta.get("longName") or sym)
+    price = float(meta["regularMarketPrice"])
+    prev = meta.get("previousClose") or meta.get("chartPreviousClose")
+    cur = str(meta.get("currency") or "USD")
+    line = f"{name} ({sym}): {_stock_money(price, cur, index)}"
+    if prev:
+        prev = float(prev)
+        ch = price - prev
+        pct = (ch / prev * 100) if prev else 0.0
+        if abs(pct) < 0.005:
+            line += ", flat today"
+        else:
+            word = "up" if ch > 0 else "down"
+            amt = f"{abs(ch):,.2f} points" if index else _stock_money(abs(ch), cur, False)
+            line += f", {word} {amt} ({abs(pct):.2f}%) today"
+    now = time.time() if now is None else now
+    period = (meta.get("currentTradingPeriod") or {}).get("regular") or {}
+    start, end = period.get("start"), period.get("end")
+    when = meta.get("regularMarketTime")
+    if start and end and start <= now <= end:
+        state = "market open"
+    elif sym.endswith("-USD"):
+        state = "trades around the clock"
+    else:
+        state = "market closed"
+    if when:
+        state += ", as of " + datetime.fromtimestamp(when).strftime("%-I:%M %p")
+    return f"{line} — {state}."
+
+
+async def tool_stock_quote(args: dict) -> str:
+    """Prices for what the user asked about, or the three big indexes."""
+    raw = args.get("symbols") or []
+    if isinstance(raw, str):
+        raw = [raw]
+    asked: list[str] = []
+    for item in raw:
+        s = str(item).strip()
+        if not s:
+            continue
+        key = s.lower()
+        if key in STOCK_ALIASES:
+            if STOCK_ALIASES[key] is None:
+                asked.extend(STOCK_MARKET_DEFAULT)
+            else:
+                asked.append(STOCK_ALIASES[key])
+        else:
+            asked.append(s)
+    if not asked:
+        asked = list(STOCK_MARKET_DEFAULT)
+    asked = list(dict.fromkeys(asked))[:_STOCK_MAX]
+
+    async with httpx.AsyncClient(timeout=6.0, follow_redirects=True) as client:
+        async def one(a: str) -> tuple[str, Optional[dict]]:
+            meta = None
+            if _TICKER_RE.fullmatch(a):
+                meta = await _stock_meta(client, a.upper() if not a.startswith("^") else a)
+            if meta is None:
+                found = await _stock_search(client, a)
+                if found:
+                    meta = await _stock_meta(client, found)
+            return a, meta
+        results = await asyncio.gather(*(one(a) for a in asked))
+
+    lines, missing = [], []
+    for a, meta in results:
+        if meta is None:
+            missing.append(a)
+        else:
+            try:
+                lines.append(_stock_line(a, meta))
+            except Exception as e:
+                log.debug(f"stock line failed for {a}: {e}")
+                missing.append(a)
+    if not lines:
+        return ("I could not get prices just now, sir — the market data service "
+                "did not answer. Say exactly that and offer to open "
+                "finance.yahoo.com in the browser instead. Do not give a figure "
+                "of your own.")
+    if missing:
+        lines.append("No price came back for: " + ", ".join(missing)
+                     + ". Say so; do not guess one.")
+    lines.append("Prices may be delayed up to 15 minutes. Read them naturally, "
+                 "round where it helps, and do not give buy or sell advice.")
+    return "\n".join(lines)
+
+
+TOOL_HANDLERS["stock_quote"] = tool_stock_quote
+
+
+# ---------------------------------------------------------------------------
+# Morning briefing
+# ---------------------------------------------------------------------------
+#
+# "Good morning, JARVIS": the date, the weather, the market and the user's own
+# watchlist, gathered in one call so the brain can say it in a few sentences.
+# Each part that cannot be had is SAID to be missing — never filled in. There
+# is no calendar on this machine to read, so the schedule is honestly absent.
+
+def _briefing_watchlist() -> list[str]:
+    raw = os.getenv("JARVIS_WATCHLIST", "")
+    return [s.strip() for s in raw.split(",") if s.strip()][:5]
+
+
+async def tool_morning_briefing(args: dict) -> str:
+    now = datetime.now()
+    hour = now.hour
+    part = "morning" if hour < 12 else "afternoon" if hour < 17 else "evening"
+    who = os.getenv("USER_NAME", "").strip()
+    lines = [f"Good {part}{', ' + who if who else ''}. It is "
+             f"{now.strftime('%A, %B %-d')}, {now.strftime('%-I:%M %p')}."]
+    weather = await asyncio.to_thread(_fetch_weather_string_sync)
+    lines.append(weather + "." if weather else
+                 "Weather: no reading came back — say so, do not guess.")
+    market = await tool_stock_quote({})
+    lines.append("The market:\n" + market.split("\nPrices may be delayed")[0])
+    watch = _briefing_watchlist()
+    if watch:
+        mine = await tool_stock_quote({"symbols": watch})
+        lines.append("Their watchlist:\n" + mine.split("\nPrices may be delayed")[0])
+    lines.append("Schedule: no calendar is connected, so there are no "
+                 "appointments to read — mention it only if asked.")
+    lines.append("Deliver this as a short spoken briefing, about four "
+                 "sentences: greeting, date, weather, then the market in one "
+                 "sentence (direction and rough per cent for the S&P 500, Dow "
+                 "and Nasdaq), then any watchlist moves worth noting. No buy or "
+                 "sell advice. End by asking what they would like to tackle.")
+    return "\n".join(lines)
+
+
+TOOL_HANDLERS["morning_briefing"] = tool_morning_briefing
+# It reads public prices and acts on nothing, so it is not an acting tool.
 # It reads a file and says what it found. "How much have I used" must not
 # depend on who is talking, so it is deliberately NOT an acting tool.
 
