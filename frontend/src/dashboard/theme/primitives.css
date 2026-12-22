@@ -256,11 +256,11 @@
 .bar--unknown .bar-track {
   background-image: repeating-linear-gradient(
     -45deg, transparent 0 4px, var(--text-faint) 4px 5px);
-  opacity: 0.55;
+  opacity: 0.8;
 }
 .bar--unknown .bar-value { color: var(--text-faint); font-style: italic; }
 /* Old news: the number stands, the light behind it does not. */
-.bar--stale .bar-fill { opacity: 0.35; box-shadow: none; }
+.bar--stale .bar-fill { opacity: 0.6; box-shadow: none; }
 .bar--indeterminate .bar-fill {
   width: 32%;
   transition: none;
@@ -379,8 +379,11 @@
 .row--action:hover { border-color: var(--edge-strong); background: var(--surface-raised); }
 .row--action:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
 .row--attn { background: var(--tone-soft); border-color: var(--tone); }
-.row--dim { opacity: 0.55; }
-.row--dim:hover { opacity: 1; }
+/* Quieter text colours, not opacity: fading the whole row takes its text
+   below a readable contrast. */
+.row--dim .row-title { color: var(--text-dim); }
+.row--dim .row-sub { color: var(--text-faint); }
+.row--dim:hover .row-title { color: var(--text); }
 
 /* A vertical stack of rows with hairline separation. */
 .stack { display: flex; flex-direction: column; gap: var(--sp-1); }
@@ -666,14 +669,14 @@ button:disabled, .btn:disabled { opacity: 0.45; cursor: default; box-shadow: non
   border: var(--stroke) solid var(--edge);
 }
 .spark-bar { fill: var(--tone); opacity: 0.85; }
-.spark-bar.is-gap { fill: var(--text-faint); opacity: 0.28; }
+.spark-bar.is-gap { fill: var(--text-faint); opacity: 1; }
 /* No history: the same hatch `bar--unknown` uses, and for the same reason —
    an empty chart and a chart of zeroes are the same picture. */
 .spark--empty .spark-svg {
   height: 44px;
   background-image: repeating-linear-gradient(
     -45deg, transparent 0 4px, var(--text-faint) 4px 5px);
-  opacity: 0.5;
+  opacity: 0.8;
 }
 .spark--empty .spark-range { font-style: italic; }
 

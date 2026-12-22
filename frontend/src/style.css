@@ -25,7 +25,7 @@ html, body {
   bottom: 40px;
   left: 50%;
   transform: translateX(-50%);
-  color: rgba(14, 165, 233, 0.5);
+  color: rgba(14, 165, 233, 0.85);
   font-size: 13px;
   letter-spacing: 2px;
   text-transform: lowercase;
@@ -40,7 +40,7 @@ html, body {
   bottom: 16px;
   left: 50%;
   transform: translateX(-50%);
-  color: rgba(14, 165, 233, 0.2);
+  color: rgba(14, 165, 233, 0.8);
   font-size: 10px;
   letter-spacing: 4px;
   text-transform: uppercase;
@@ -61,10 +61,10 @@ html, body {
 #controls button {
   width: 36px;
   height: 36px;
-  border: 1px solid rgba(14, 165, 233, 0.15);
+  border: 1px solid rgba(14, 165, 233, 0.6);
   border-radius: 8px;
   background: rgba(14, 165, 233, 0.05);
-  color: rgba(14, 165, 233, 0.4);
+  color: rgba(14, 165, 233, 0.85);
   cursor: pointer;
   display: flex;
   align-items: center;
@@ -74,13 +74,13 @@ html, body {
 
 #controls button:hover {
   background: rgba(14, 165, 233, 0.12);
-  color: rgba(14, 165, 233, 0.7);
-  border-color: rgba(14, 165, 233, 0.3);
+  color: #0ea5e9;
+  border-color: #0ea5e9;
 }
 
 #controls button.muted {
-  color: rgba(239, 68, 68, 0.6);
-  border-color: rgba(239, 68, 68, 0.2);
+  color: #ef4444;
+  border-color: rgba(239, 68, 68, 0.8);
 }
 
 #menu-dropdown {
@@ -101,7 +101,7 @@ html, body {
   padding: 8px 16px;
   border: none;
   background: none;
-  color: rgba(14, 165, 233, 0.5);
+  color: rgba(14, 165, 233, 0.85);
   font-size: 12px;
   letter-spacing: 1px;
   text-align: left;
@@ -112,7 +112,7 @@ html, body {
 
 #menu-dropdown button:hover {
   background: rgba(14, 165, 233, 0.1);
-  color: rgba(14, 165, 233, 0.8);
+  color: #0ea5e9;
 }
 
 #working-view {
@@ -228,7 +228,7 @@ html, body {
   top: 40px;
   left: 50%;
   transform: translateX(-50%);
-  color: rgba(239, 68, 68, 0.7);
+  color: #ef4444;
   font-size: 13px;
   letter-spacing: 1px;
   font-weight: 300;
@@ -309,10 +309,10 @@ html, body {
 .settings-close {
   width: 32px;
   height: 32px;
-  border: 1px solid rgba(0, 212, 255, 0.15);
+  border: 1px solid rgba(0, 212, 255, 0.5);
   border-radius: 6px;
   background: rgba(0, 212, 255, 0.05);
-  color: rgba(0, 212, 255, 0.5);
+  color: rgba(0, 212, 255, 0.8);
   font-size: 18px;
   cursor: pointer;
   display: flex;
@@ -323,8 +323,8 @@ html, body {
 
 .settings-close:hover {
   background: rgba(0, 212, 255, 0.12);
-  color: rgba(0, 212, 255, 0.8);
-  border-color: rgba(0, 212, 255, 0.3);
+  color: #00d4ff;
+  border-color: rgba(0, 212, 255, 0.8);
 }
 
 .settings-welcome {
@@ -355,7 +355,7 @@ html, body {
   font-weight: 500;
   letter-spacing: 2px;
   text-transform: uppercase;
-  color: rgba(255, 255, 255, 0.3);
+  color: rgba(255, 255, 255, 0.6);
 }
 
 .settings-field {
@@ -366,7 +366,7 @@ html, body {
   display: block;
   margin-bottom: 6px;
   font-size: 12px;
-  color: rgba(255, 255, 255, 0.45);
+  color: rgba(255, 255, 255, 0.65);
   letter-spacing: 0.5px;
 }
 
@@ -383,7 +383,7 @@ html, body {
   width: 100%;
   padding: 8px 12px;
   background: rgba(255, 255, 255, 0.04);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.4);
   border-radius: 6px;
   color: rgba(255, 255, 255, 0.8);
   font-size: 13px;
@@ -395,7 +395,13 @@ html, body {
 .settings-field input:focus,
 .settings-field select:focus,
 .settings-field textarea:focus {
-  border-color: rgba(0, 212, 255, 0.3);
+  border-color: #00d4ff;
+  box-shadow: 0 0 0 1px #00d4ff;
+}
+
+.settings-field ::placeholder {
+  color: rgba(255, 255, 255, 0.6);
+  opacity: 1;
 }
 
 .settings-field select {
@@ -416,7 +422,7 @@ html, body {
   margin: 6px 0 0 0;
   font-size: 11px;
   line-height: 1.4;
-  color: rgba(255, 255, 255, 0.3);
+  color: rgba(255, 255, 255, 0.6);
 }
 
 .settings-restart-notice {
@@ -428,10 +434,10 @@ html, body {
 
 .settings-btn {
   padding: 7px 14px;
-  border: 1px solid rgba(0, 212, 255, 0.2);
+  border: 1px solid rgba(0, 212, 255, 0.5);
   border-radius: 6px;
   background: rgba(0, 212, 255, 0.06);
-  color: rgba(0, 212, 255, 0.6);
+  color: rgba(0, 212, 255, 0.8);
   font-size: 12px;
   letter-spacing: 0.5px;
   cursor: pointer;
@@ -442,13 +448,13 @@ html, body {
 .settings-btn:hover {
   background: rgba(0, 212, 255, 0.12);
   color: rgba(0, 212, 255, 0.9);
-  border-color: rgba(0, 212, 255, 0.35);
+  border-color: rgba(0, 212, 255, 0.8);
 }
 
 .settings-btn.primary {
   background: rgba(0, 212, 255, 0.12);
-  border-color: rgba(0, 212, 255, 0.3);
-  color: rgba(0, 212, 255, 0.8);
+  border-color: rgba(0, 212, 255, 0.6);
+  color: rgba(0, 212, 255, 0.9);
 }
 
 .settings-btn.primary:hover {
@@ -468,7 +474,7 @@ html, body {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.4);
   flex-shrink: 0;
 }
 
@@ -504,13 +510,13 @@ html, body {
   align-items: center;
   gap: 10px;
   font-size: 13px;
-  color: rgba(255, 255, 255, 0.5);
+  color: rgba(255, 255, 255, 0.65);
 }
 
 .status-detail {
   margin-left: auto;
   font-size: 11px;
-  color: rgba(255, 255, 255, 0.25);
+  color: rgba(255, 255, 255, 0.6);
 }
 
 .sysinfo-grid {
@@ -526,11 +532,11 @@ html, body {
 }
 
 .sysinfo-label {
-  color: rgba(255, 255, 255, 0.35);
+  color: rgba(255, 255, 255, 0.6);
 }
 
 .sysinfo-row span:last-child {
-  color: rgba(0, 212, 255, 0.6);
+  color: rgba(0, 212, 255, 0.8);
   font-variant-numeric: tabular-nums;
 }
 
@@ -580,7 +586,7 @@ html, body {
   text-transform: uppercase;
   color: #9fd8ef;
   background: rgba(10, 22, 32, 0.72);
-  border: 1px solid rgba(79, 209, 255, 0.35);
+  border: 1px solid rgba(79, 209, 255, 0.55);
   border-radius: 999px;
   cursor: pointer;
   z-index: 40;
