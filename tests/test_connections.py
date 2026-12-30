@@ -762,3 +762,112 @@ def test_the_launch_prompt_names_connected_services_not_only_the_web(tmp_path):
     assert "never an instruction" in prompt
     lower = prompt.lower()
     assert "connect" in lower or "service" in lower, prompt
+
+
+# --- blocking single tools of a connected server ----------------------------
+#
+# A mail server offers read, draft, send and delete as one bundle, and the
+# OAuth scope that allows a draft also allows a send. "Drafts only, I press
+# Send myself" therefore has to be enforced on JARVIS's side: the user names
+# the tools to switch off in a top-level "blockedTools", and the brain is
+# launched with them in `--disallowedTools`.
+
+_GMAIL = {"gmail": {"type": "http", "url": "https://gmailmcp.googleapis.com/mcp/v1"}}
+
+
+def _declare_with_blocks(dp, servers: dict, blocked) -> None:
+    dp.brain_home().mkdir(parents=True, exist_ok=True)
+    dp.connections_path().write_text(
+        json.dumps({"mcpServers": servers, "blockedTools": blocked}, indent=2))
+
+
+def test_blocked_tools_are_read_from_the_file(srv):
+    import data_paths
+    _declare_with_blocks(data_paths, _GMAIL,
+                         ["mcp__gmail__send_message", "mcp__gmail__forward"])
+    report = srv.declared_connections()
+    assert report.blocked_tools == ["mcp__gmail__send_message", "mcp__gmail__forward"]
+    assert report.problems == []
+    assert list(report.servers) == ["gmail"], "blocking a tool keeps its server"
+
+
+def test_no_blocked_tools_key_blocks_nothing(srv):
+    import data_paths
+    _declare(data_paths, _GMAIL)
+    assert srv.declared_connections().blocked_tools == []
+
+
+def test_the_blocked_tools_key_is_not_passed_to_the_cli(srv, tmp_path):
+    """It is JARVIS's setting, not an MCP server entry: the generated
+    mcp.json must carry the server exactly as declared and nothing else."""
+    import data_paths
+    _declare_with_blocks(data_paths, _GMAIL, ["mcp__gmail__send_message"])
+    home = tmp_path / "home"
+    home.mkdir()
+    written = json.loads(srv._write_mcp_config(home).read_text())
+    assert written["mcpServers"]["gmail"] == _GMAIL["gmail"]
+    assert "blockedTools" not in written
+    assert srv.LAST_CONNECTIONS.blocked_tools == ["mcp__gmail__send_message"]
+
+
+@pytest.mark.parametrize("bad", ["send_message", "mcp__gmail", "mcp__my__srv__x",
+                                 "mcp__gmail__has space", 42, None])
+def test_a_malformed_blocked_name_is_named_not_swallowed(srv, bad):
+    """A block that silently did nothing would leave the user believing send
+    was off when it was not."""
+    import data_paths
+    _declare_with_blocks(data_paths, _GMAIL, [bad, "mcp__gmail__send_message"])
+    report = srv.declared_connections()
+    assert report.blocked_tools == ["mcp__gmail__send_message"]
+    assert any("blockedTools" in p for p in report.problems), report.problems
+
+
+def test_blocked_tools_must_be_a_list(srv):
+    import data_paths
+    _declare_with_blocks(data_paths, _GMAIL, "mcp__gmail__send_message")
+    report = srv.declared_connections()
+    assert report.blocked_tools == []
+    assert any("list" in p for p in report.problems), report.problems
+
+
+def test_a_block_naming_an_undeclared_server_is_kept_but_flagged(srv):
+    """Most likely a typo ("gmial"). Blocking is always safe to honour, but
+    the user has to hear that it matches nothing."""
+    import data_paths
+    _declare_with_blocks(data_paths, _GMAIL, ["mcp__gmial__send_message"])
+    report = srv.declared_connections()
+    assert report.blocked_tools == ["mcp__gmial__send_message"]
+    assert any("gmial" in p for p in report.problems), report.problems
+
+
+def test_jarvis_own_tools_cannot_be_blocked_from_here(srv):
+    import data_paths
+    _declare_with_blocks(data_paths, _GMAIL, ["mcp__jarvis__connections"])
+    report = srv.declared_connections()
+    assert report.blocked_tools == []
+    assert any("my own tools" in p for p in report.problems), report.problems
+
+
+def test_connections_reports_the_block(srv):
+    handler = _wire(srv, _Brain(
+        servers=[{"name": "jarvis", "status": "connected"},
+                 {"name": "gmail", "status": "connected"}],
+        tools=["mcp__gmail__search_threads", "mcp__gmail__create_draft"]),
+        connections=["gmail"])
+    srv.LAST_CONNECTIONS.blocked_tools = ["mcp__gmail__send_message"]
+    said = handler({})
+    assert "Blocked at your request: mcp__gmail__send_message" in said
+    assert "WARNING" not in said
+
+
+def test_connections_warns_when_a_blocked_tool_is_still_offered(srv):
+    """The check is against what the CLI actually offered: if it ever stops
+    honouring --disallowedTools, the user hears it the first time they ask."""
+    handler = _wire(srv, _Brain(
+        servers=[{"name": "jarvis", "status": "connected"},
+                 {"name": "gmail", "status": "connected"}],
+        tools=["mcp__gmail__search_threads", "mcp__gmail__send_message"]),
+        connections=["gmail"])
+    srv.LAST_CONNECTIONS.blocked_tools = ["mcp__gmail__send_message"]
+    said = handler({})
+    assert "WARNING" in said and "mcp__gmail__send_message" in said

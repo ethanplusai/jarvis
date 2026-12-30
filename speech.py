@@ -594,8 +594,9 @@ class SpeechScheduler:
         return "speech"
 
     def seconds_since_last_played(self) -> float:
-        """For the log, and for the log only: how long since the client
-        finished playing anything. `inf` when nothing has been acked.
+        """For the log and the wake-word window (server.is_addressed): how
+        long since the client finished playing anything. `inf` when nothing
+        has been acked. Both ask the same factual question.
 
         Deliberately NOT `_since_last_ack`. The log line asks a factual
         question ("when did his audio last end?") and `inf` is the honest

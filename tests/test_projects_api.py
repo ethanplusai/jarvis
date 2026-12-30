@@ -30,6 +30,15 @@ def wired(monkeypatch, tmp_path):
     importlib.reload(run_store)
     import server as server_module
     importlib.reload(server_module)
+
+    # Never start the real session watcher: it polls the Claude Code
+    # sessions really running on this machine, and tests swap in a `_Watcher`
+    # that has no `stop()`, so a started one would be left running.
+    async def nothing(*a, **k):
+        return None
+
+    monkeypatch.setattr(server_module, "start_session_watcher", nothing)
+    monkeypatch.setattr(server_module, "stop_session_watcher", nothing)
     run_store.init_db()
     return server_module, run_store
 
@@ -71,6 +80,9 @@ class _Actions:
 def test_empty_roster_and_no_runs_is_an_empty_list(wired):
     server, _store = wired
     with TestClient(server.app, headers=BROWSER) as c:
+        # An empty roster, not the live watcher: that one sees whatever
+        # Claude Code sessions are really running on this machine.
+        server.session_watcher = _Watcher([])
         r = c.get("/api/projects/view")
     assert r.status_code == 200
     assert r.json()["projects"] == []
@@ -109,6 +121,7 @@ def test_a_project_known_only_from_a_run_still_appears(wired):
     server, store = wired
     store.create_run("build it", "hammer", "/tmp/hammer", "voice")
     with TestClient(server.app, headers=BROWSER) as c:
+        server.session_watcher = _Watcher([])
         r = c.get("/api/projects/view")
     projects = r.json()["projects"]
     assert [p["name"] for p in projects] == ["hammer"]

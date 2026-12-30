@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>JARVIS AI Factory — Live Work</title>
+  <style>
+    :root { color-scheme: dark; --cyan:#62d7ff; --gold:#d8b66a; --red:#ff6b6b; --green:#67d391; }
+    * { box-sizing:border-box; }
+    body { margin:0; background:#090a0d; color:#f2f3f5; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; }
+    header { height:74px; display:flex; align-items:center; justify-content:space-between; padding:0 28px; border-bottom:1px solid #25272d; background:#0d0f14; }
+    .brand { font-family:Georgia,serif; font-size:24px; letter-spacing:.08em; }
+    .brand span { color:var(--cyan); }
+    .live { color:var(--green); font-size:12px; letter-spacing:.12em; }
+    .live::before { content:""; display:inline-block; width:7px; height:7px; margin-right:8px; border-radius:50%; background:var(--green); box-shadow:0 0 12px var(--green); }
+    main { display:grid; grid-template-columns:minmax(380px,1.15fr) minmax(300px,.85fr); min-height:calc(100vh - 74px); }
+    section { padding:24px 28px; border-right:1px solid #25272d; }
+    aside { padding:24px 28px; }
+    h2 { margin:0 0 16px; font-family:Georgia,serif; font-weight:400; }
+    .focus { border:1px solid #31414b; border-radius:12px; padding:20px; background:linear-gradient(145deg,#111821,#0d0f14); min-height:230px; }
+    .eyebrow { color:var(--cyan); font-size:10px; letter-spacing:.18em; text-transform:uppercase; }
+    #focus-title { margin:10px 0 8px; font-size:25px; }
+    #focus-detail { color:#adb3bc; line-height:1.45; min-height:55px; }
+    .progress { height:5px; background:#25272d; border-radius:5px; margin-top:20px; overflow:hidden; }
+    .progress i { display:block; height:100%; width:35%; background:var(--cyan); animation:scan 2.3s ease-in-out infinite alternate; }
+    @keyframes scan { from { width:18%; } to { width:88%; } }
+    .jobs { display:grid; gap:10px; margin-top:18px; }
+    .job { border:1px solid #292b31; border-radius:8px; padding:13px; display:grid; grid-template-columns:10px 1fr auto; gap:10px; align-items:center; background:#111217; }
+    .job i { width:8px; height:8px; border-radius:50%; background:#777; }
+    .job.active i { background:var(--cyan); box-shadow:0 0 10px var(--cyan); }
+    .job.done i { background:var(--green); }
+    .job.failed i { background:var(--red); }
+    .job-name { font-size:13px; }
+    .job-state { color:#858b96; font-size:10px; letter-spacing:.1em; text-transform:uppercase; }
+    #activity { list-style:none; margin:0; padding:0; height:calc(100vh - 145px); overflow:auto; }
+    #activity li { border-left:1px solid #34363d; padding:0 0 18px 16px; position:relative; color:#c1c5cc; font-size:13px; line-height:1.45; }
+    #activity li::before { content:""; position:absolute; left:-4px; top:4px; width:7px; height:7px; border-radius:50%; background:var(--cyan); }
+    #activity time { display:block; color:#727780; font:10px ui-monospace,SFMono-Regular,monospace; margin-bottom:4px; }
+    @media (max-width:850px) { main { grid-template-columns:1fr; } section { border-right:0; border-bottom:1px solid #25272d; } }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand"><span>JARVIS</span> AI Factory</div>
+    <div class="live" id="link">LOCAL LINK</div>
+  </header>
+  <main>
+    <section>
+      <h2>What JARVIS is doing</h2>
+      <div class="focus">
+        <div class="eyebrow">Current focus</div>
+        <div id="focus-title">Waiting for JARVIS</div>
+        <div id="focus-detail">The live view will show active runs and proposals here.</div>
+        <div class="progress"><i></i></div>
+      </div>
+      <div class="jobs" id="jobs">
+        <div class="job active"><i></i><span class="job-name">Live factory monitor</span><span class="job-state">connected</span></div>
+      </div>
+    </section>
+    <aside>
+      <h2>Activity</h2>
+      <ol id="activity"></ol>
+    </aside>
+  </main>
+  <script type="module" src="/src/factory.ts"></script>
+</body>
+</html>

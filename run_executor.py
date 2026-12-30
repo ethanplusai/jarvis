@@ -26,7 +26,7 @@ import stream_parser
 log = logging.getLogger("jarvis.run_executor")
 
 # Same default and env var as work_mode.py and server.py.
-_SKIP_PERMISSIONS = os.getenv("JARVIS_SKIP_PERMISSIONS", "true").lower() \
+_SKIP_PERMISSIONS = os.getenv("JARVIS_SKIP_PERMISSIONS", "false").lower() \
     not in ("0", "false", "no")
 
 # Same precedent as brain.py's BrainConfig.from_env: never rely on the CLI's

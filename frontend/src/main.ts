@@ -21,6 +21,63 @@ let isMuted = false;
 
 const statusEl = document.getElementById("status-text")!;
 const errorEl = document.getElementById("error-text")!;
+const workingView = document.getElementById("working-view") as HTMLElement;
+const workingViewButton = document.getElementById("btn-working-view") as HTMLButtonElement;
+const workingTitle = document.getElementById("working-view-title")!;
+const workingElapsed = document.getElementById("working-elapsed")!;
+const workingRequest = document.getElementById("working-request-text")!;
+const workingDetail = document.getElementById("working-detail")!;
+let workingViewPinned = false;
+let workingStartedAt = 0;
+let elapsedTimer: number | undefined;
+
+function setWorkingPhase(phase: "received" | "reasoning" | "acting" | "responding") {
+  const phases = ["received", "reasoning", "acting", "responding"];
+  const activeIndex = phases.indexOf(phase);
+  document.querySelectorAll(".working-phase").forEach((element, index) => {
+    element.classList.toggle("done", index < activeIndex);
+    element.classList.toggle("active", index === activeIndex);
+  });
+  const detail: Record<typeof phase, string> = {
+    received: "Request received and being prepared.",
+    reasoning: "JARVIS is interpreting and planning the response.",
+    acting: "JARVIS is using available tools or completing work.",
+    responding: "JARVIS is preparing its answer.",
+  };
+  workingDetail.textContent = detail[phase];
+}
+
+function updateElapsed() {
+  if (!workingStartedAt) return;
+  const seconds = Math.floor((Date.now() - workingStartedAt) / 1000);
+  workingElapsed.textContent =
+    `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
+}
+
+function showWorkingView() {
+  workingView.hidden = false;
+  workingViewButton.setAttribute("aria-pressed", "true");
+  if (!workingStartedAt) workingStartedAt = Date.now();
+  updateElapsed();
+  elapsedTimer ??= window.setInterval(updateElapsed, 1000);
+}
+
+function hideWorkingView() {
+  if (workingViewPinned) return;
+  workingView.hidden = true;
+  workingViewButton.setAttribute("aria-pressed", "false");
+  workingStartedAt = 0;
+  if (elapsedTimer !== undefined) {
+    window.clearInterval(elapsedTimer);
+    elapsedTimer = undefined;
+  }
+}
+
+workingViewButton.addEventListener("click", () => {
+  workingViewPinned = workingView.hidden;
+  if (workingView.hidden) showWorkingView();
+  else hideWorkingView();
+});
 
 function showError(msg: string) {
   errorEl.textContent = msg;
@@ -65,6 +122,17 @@ function transition(newState: State) {
   orb.setState(newState as OrbState);
   updateStatus(newState);
 
+  if (newState === "thinking") {
+    workingTitle.textContent = "Working";
+    setWorkingPhase("reasoning");
+    showWorkingView();
+  } else if (newState === "speaking") {
+    workingTitle.textContent = "Responding";
+    setWorkingPhase("responding");
+  } else if (newState === "idle" || newState === "listening") {
+    hideWorkingView();
+  }
+
   if (isMuted) return;
   if (newState === "speaking" && muteMicDuringSpeech) {
     voiceInput.pause();
@@ -81,6 +149,8 @@ const voiceInput = createVoiceInput(
   (text: string) => {
     // The server decides whether this is echo, a barge-in, or a new turn.
     micMonitor.sawSpeech();
+    workingRequest.textContent = text;
+    setWorkingPhase("received");
     socket.send({ type: "transcript", text, isFinal: true });
   },
   (text: string) => {

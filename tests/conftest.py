@@ -115,3 +115,17 @@ async def _no_run_left_mid_flight():
         task.cancel()
     if pending:
         await asyncio.wait(pending, timeout=5)
+
+
+@pytest.fixture(autouse=True)
+def _never_inherit_the_live_voice_settings(monkeypatch):
+    """No test may run under the developer's own voice settings.
+
+    `server` loads the repository's real `.env` at import with setdefault, so
+    whatever is set there leaks into the suite. Found when a live `.env` with
+    JARVIS_WAKE_WORD=jarvis made every voice test's "hello there" go ignored
+    and hang waiting for an answer. Setting them here first means the `.env`
+    loader leaves them alone; a test that wants one sets it itself.
+    """
+    monkeypatch.setenv("JARVIS_WAKE_WORD", "")
+    monkeypatch.setenv("JARVIS_MUTE_MIC_DURING_SPEECH", "false")

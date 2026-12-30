@@ -48,7 +48,10 @@ def test_command_has_exact_flags(tmp_path):
     assert cmd[cmd.index("--name") + 1] == "jarvis"
     assert cmd[cmd.index("--setting-sources") + 1] == "project"
     assert "--strict-mcp-config" in cmd
-    assert "--dangerously-skip-permissions" in cmd
+    assert "--dangerously-skip-permissions" not in cmd
+    # Without the skip, the granted tools must be pre-approved: a background
+    # `claude -p` has nobody to answer a permission prompt.
+    assert cmd[cmd.index("--allowedTools") + 1] == ",".join(brain.ALLOWED_TOOLS)
     assert '"crossSessionInbound": "accept"' in cmd[cmd.index("--settings") + 1].replace('":"', '": "')
     assert cmd[cmd.index("--tools") + 1] == (                     # an allowlist, not a denylist
         "mcp__jarvis__list_sessions,mcp__jarvis__session_detail,"
@@ -64,7 +67,9 @@ def test_command_has_exact_flags(tmp_path):
         "mcp__jarvis__read_page,mcp__jarvis__look_at_page,"
         "mcp__jarvis__what_is_on_screen,mcp__jarvis__look_at_screen,"
         "mcp__jarvis__github_repo,"
-        "mcp__jarvis__usage_status,mcp__jarvis__connections,"
+        "mcp__jarvis__usage_status,mcp__jarvis__stock_quote,"
+        "mcp__jarvis__morning_briefing,"
+        "mcp__jarvis__connections,"
         "mcp__jarvis__enable_session_inbox,"
         "mcp__jarvis__repo_overview,mcp__jarvis__search_repo,"
         "mcp__jarvis__read_file,mcp__jarvis__open_in_editor,"
@@ -80,6 +85,20 @@ def test_command_has_exact_flags(tmp_path):
     assert "--disallowedTools" not in cmd
     assert "--append-system-prompt" in joined
     assert "--mcp-config" not in cmd
+
+
+def test_blocked_tools_are_passed_as_disallowed_tools(tmp_path):
+    """connections.json's "blockedTools" reaches the CLI as one
+    --disallowedTools argument, and the allowlist is untouched by it."""
+    import brain
+    b = brain.Brain(_config(tmp_path, connections=["gmail"],
+                            disallowed_tools=["mcp__gmail__send_message",
+                                              "mcp__gmail__forward"]))
+    cmd = b.command()
+    assert cmd[cmd.index("--disallowedTools") + 1] == (
+        "mcp__gmail__send_message,mcp__gmail__forward")
+    assert cmd.count("--disallowedTools") == 1
+    assert "mcp__gmail" in cmd[cmd.index("--tools") + 1].split(",")
 
 
 def test_model_defaults_to_sonnet_and_env_overrides(tmp_path, monkeypatch):

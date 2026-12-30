@@ -37,7 +37,7 @@ backend the same request returns 200. The page loads either way, which is why
 this presents as "the UI is up but nothing works" rather than as an error.
 
 ## Architecture
-- **Backend**: FastAPI + Python (server.py, ~5800 lines)
+- **Backend**: FastAPI + Python (server.py is the largest module)
 - **Frontend**: Vite + TypeScript + Three.js (audio-reactive orb)
 - **Communication**: WebSocket (JSON messages + binary audio)
 - **AI**: a long-lived Claude Code process (`brain.py`, Sonnet by default) on
@@ -160,6 +160,13 @@ JARVIS builds**. It is only this repository's own copies that are gone.
   never spawns it (every test sets this)
 - `JARVIS_MUTE_MIC_DURING_SPEECH` (optional, default false) — fallback if echo
   rejection is not enough with a given microphone
+- `JARVIS_WAKE_WORD` (optional, default off) — comma-separated words (e.g.
+  `jarvis`). When set, a final transcript is ignored unless it contains one,
+  or the conversation is still open (see `JARVIS_WAKE_WINDOW`). The browser
+  recogniser cannot tell voices apart, so this is how "only answer me" is
+  approximated. Interim barge-in is unaffected (`server.is_addressed`)
+- `JARVIS_WAKE_WINDOW` (optional, default 30) — seconds after JARVIS last
+  spoke, or the user was last answered, during which no wake word is needed
 - `FISH_API_KEY` (required) — Fish Audio TTS
 - `FISH_VOICE_ID` (optional) — Voice model ID
 - `USER_NAME` (optional) — Your name for JARVIS to use
@@ -167,7 +174,7 @@ JARVIS builds**. It is only this repository's own copies that are gone.
   database, memory Markdown, usage.json, the tool token. Defaults to `data/`
   (`data_paths.py`). Set it to run an isolated instance without touching live
   data — the test suite gives every test a fresh one this way.
-- `JARVIS_SKIP_PERMISSIONS` (optional) — Defaults to true; passes
+- `JARVIS_SKIP_PERMISSIONS` (optional) — Defaults to false; explicit opt-in passes
   `--dangerously-skip-permissions` to spawned runs, which have no TTY to
   answer a permission prompt
 - `WEATHER_LOCATION_LABEL` / `WEATHER_LATITUDE` / `WEATHER_LONGITUDE` /

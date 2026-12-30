@@ -507,13 +507,19 @@ async def test_timeout_keeps_the_collected_stderr(env, tmp_path):
 # and `--fork-session` alongside `--resume` (CLI 2.1.251 rejects
 # `--session-id` with `--resume` otherwise, so every retry would fail).
 
-def test_command_includes_skip_permissions_by_default(env):
+def test_command_does_not_skip_permissions_by_default(env):
     store, mod, tmp = env
     ex = mod.RunExecutor(store, claude_path="claude")
     cmd = ex._command("run-1", None)
-    assert "--dangerously-skip-permissions" in cmd, (
-        "without this flag a run blocks on a permission prompt it has no TTY "
-        "to answer, and hangs forever")
+    assert "--dangerously-skip-permissions" not in cmd
+
+
+def test_command_includes_skip_permissions_when_explicitly_enabled(env, monkeypatch):
+    store, mod, tmp = env
+    monkeypatch.setenv("JARVIS_SKIP_PERMISSIONS", "true")
+    importlib.reload(mod)
+    ex = mod.RunExecutor(store, claude_path="claude")
+    assert "--dangerously-skip-permissions" in ex._command("run-1", None)
 
 
 def test_command_sets_session_id(env):

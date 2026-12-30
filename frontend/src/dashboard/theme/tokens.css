@@ -30,9 +30,11 @@
   --scrim-soft:      rgba(4, 6, 11, 0.62);
 
   /* -- Edges ------------------------------------------------------------- */
+  /* --edge is a decorative frame. --edge-strong is the lightest line a
+     control may use: 3:1 or better on every surface. */
   --edge:            rgba(124, 196, 255, 0.13);
-  --edge-strong:     rgba(124, 196, 255, 0.30);
-  --edge-hot:        rgba(124, 196, 255, 0.55);
+  --edge-strong:     rgba(124, 196, 255, 0.50);
+  --edge-hot:        rgba(124, 196, 255, 0.70);
   --stroke:          1px;
 
   /* -- Signal hues. Reach for these only to define a tone. --------------- */
@@ -44,17 +46,18 @@
   --signal-idle:     #7f8fa6;
 
   /* -- Text -------------------------------------------------------------- */
+  /* All three hold 4.5:1 on every surface and every --tone-soft fill. Do not
+     dim them further with opacity. */
   --text:            #dbe8f5;
-  --text-dim:        rgba(219, 232, 245, 0.55);
-  --text-faint:      rgba(219, 232, 245, 0.30);
+  --text-dim:        rgba(219, 232, 245, 0.72);
+  --text-faint:      rgba(219, 232, 245, 0.56);
 
   /* -- Default tone. Overridden by the tone-* classes below. ------------- */
   --tone:            var(--accent);
   --tone-soft:       rgba(76, 168, 232, 0.14);
 
-  /* -- Glow. Restrained on purpose: a hologram is thin light, not neon. -- */
-  --glow-sm:         0 0 6px -1px var(--tone);
-  --glow-md:         0 0 14px -2px var(--tone);
+  /* -- Glow. Restrained on purpose: a hologram is thin light, not neon.
+     --glow-sm and --glow-md are toned, so they live with the tones below. */
   --glow-panel:      inset 0 0 40px -28px var(--accent-bright);
   --glow-text:       0 0 12px rgba(155, 216, 255, 0.35);
 
@@ -112,6 +115,13 @@
 /* -- Tone classes ------------------------------------------------------------
    Apply to any primitive to recolour its state-carrying parts. `--tone-soft`
    is the same hue at fill strength (backgrounds, tracks, wash).             */
+/* Declared on the tone classes as well as :root. A custom property resolves
+   its var()s on the element that declares it, so on :root alone every glow
+   would be accent blue, whatever tone the element carries. */
+:root, .tone-accent, .tone-ok, .tone-warn, .tone-bad, .tone-idle, .tone-dim {
+  --glow-sm: 0 0 6px -1px var(--tone);
+  --glow-md: 0 0 14px -2px var(--tone);
+}
 .tone-accent { --tone: var(--accent);      --tone-soft: rgba(76, 168, 232, 0.14); }
 .tone-ok     { --tone: var(--signal-ok);   --tone-soft: rgba(62, 224, 166, 0.13); }
 .tone-warn   { --tone: var(--signal-warn); --tone-soft: rgba(255, 182, 72, 0.13); }

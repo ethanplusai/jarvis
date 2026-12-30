@@ -269,6 +269,7 @@ SAMPLES = {
     "_HEADING": "# Title",
     "_TASK_HEADING": "## Task 1: wire the executor",
     "_CHECKBOX": "- [x] done",
+    "_BLOCKED_TOOL_RE": "mcp__gmail__send_message",
 }
 
 ALPHABET = ("abcdefghijklmnopqrstuvwxyz0123456789"

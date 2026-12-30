@@ -163,6 +163,28 @@ before guessing:
   space, a slash or a `__` in it is refused. So is `jarvis`, which is his own.
 - **He was not restarted.**
 
+### Switching off single tools: `"blockedTools"`
+
+A server's tools come as one bundle, and an OAuth scope often cannot split
+them — Gmail's `gmail.compose` allows a draft *and* a send. For "drafts only,
+I press Send myself", list full tool names at the top level of
+`connections.json`, beside `mcpServers`:
+
+```json
+"blockedTools": ["mcp__gmail__send_message", "mcp__gmail__reply", "mcp__gmail__forward"]
+```
+
+`server.declared_connections` validates them (a malformed name, a JARVIS tool,
+or a server that is not declared is said out loud), and `brain.py` passes them
+as `--disallowedTools`, so the model is never offered them. Verified live
+against `claude` 2.1.345 with a fake mail server under JARVIS's exact flags:
+without the block the model called `send_message` and it ran; with it,
+`send_message` was absent from the init event's tool list and never executed,
+while `create_draft` still worked. `connections` names the blocks and says
+WARNING if a blocked tool is nevertheless being offered. Note the server-side
+untrusted-content gate does **not** cover a connected server's own acting
+tools — blocking is how a mail server's send is actually kept shut.
+
 ### Every tool costs context on every turn
 
 Measured against `claude` 2.1.259 with JARVIS's exact flag set: about **250
