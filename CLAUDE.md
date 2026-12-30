@@ -37,7 +37,7 @@ backend the same request returns 200. The page loads either way, which is why
 this presents as "the UI is up but nothing works" rather than as an error.
 
 ## Architecture
-- **Backend**: FastAPI + Python (server.py, ~5800 lines)
+- **Backend**: FastAPI + Python (server.py is the largest module)
 - **Frontend**: Vite + TypeScript + Three.js (audio-reactive orb)
 - **Communication**: WebSocket (JSON messages + binary audio)
 - **AI**: a long-lived Claude Code process (`brain.py`, Sonnet by default) on
